@@ -1,3 +1,4 @@
+import os
 """
 N-Body numerical integration module.
 Implements Velocity-Verlet symplectic integrator for Sun-Earth-Moon-Rocket system.
@@ -7,7 +8,7 @@ import numpy as np
 from typing import Tuple, List, Dict, Optional, Callable
 from dataclasses import dataclass
 import sys
-sys.path.insert(0, '/home/shisong/Qian/3240101591_FinalProject/src')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from constants import *
 
 

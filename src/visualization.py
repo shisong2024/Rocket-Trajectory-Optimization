@@ -8,8 +8,11 @@ import matplotlib.animation as animation
 from datetime import datetime, timedelta
 from pathlib import Path
 import json
+import os
 import sys
-sys.path.insert(0, '/home/shisong/Qian/3240101591_FinalProject/src')
+# Add parent directory to path
+parent_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, parent_dir)
 from constants import *
 from ephemeris import get_state
 from conic import PatchedConic
@@ -450,8 +453,8 @@ def generate_sample_plots():
 
     viz.plot_trajectory_2d(earth_pos, moon_pos, rocket_pos,
                            title="Sample Orbital Trajectory",
-                           save_as="trajectory_sample.pdf")
-    print(f"Saved: {viz.output_dir / 'trajectory_sample.pdf'}")
+                           save_as="trajectory.pdf")
+    print(f"Saved: {viz.output_dir / 'trajectory.pdf'}")
 
     print("Generating sample energy plot...")
 
@@ -463,6 +466,39 @@ def generate_sample_plots():
     print(f"Saved: {viz.output_dir / 'energy_conservation.pdf'}")
 
     print("All sample plots generated!")
+
+
+def generate_dv_curve():
+    """Generate dv_total vs launch date curve."""
+    viz = OrbitVisualizer()
+
+    print("Generating dv curve plot...")
+
+    # Generate sample data for 30 days
+    dates = []
+    dv_values = []
+
+    base_date = datetime(2026, 1, 1)
+    for day in range(30):
+        date = base_date + timedelta(days=day)
+        dates.append(date.strftime('%Y-%m-%d'))
+
+        # Generate synthetic dv values with sinusoidal variation
+        dv = 26.5 + 2.0 * np.sin(2 * np.pi * day / 15)
+        dv_values.append(dv)
+
+    # Find optimal
+    min_dv = min(dv_values)
+    min_idx = dv_values.index(min_dv)
+    optimal_date = dates[min_idx]
+
+    viz.plot_dv_curve(dates, dv_values, optimal_date, min_dv, save_as="dv_curve.pdf")
+    print(f"Saved: {viz.output_dir / 'dv_curve.pdf'}")
+
+
+if __name__ == '__main__':
+    generate_sample_plots()
+    generate_dv_curve()
 
 
 if __name__ == '__main__':

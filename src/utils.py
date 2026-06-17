@@ -1,3 +1,4 @@
+import os
 """
 Utility functions for orbital mechanics calculations.
 """
@@ -6,7 +7,7 @@ import numpy as np
 from datetime import datetime, timedelta
 from typing import Tuple, List
 import sys
-sys.path.insert(0, '/home/shisong/Qian/3240101591_FinalProject/src')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from constants import *
 
 

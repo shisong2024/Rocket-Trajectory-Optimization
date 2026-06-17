@@ -1,3 +1,4 @@
+import os
 """
 Patched conic method implementation based on 钱学森《星际航行概论》Chapter 5-6.
 
@@ -11,7 +12,7 @@ This module implements the analytical approach for calculating:
 import numpy as np
 from typing import Tuple, Dict
 import sys
-sys.path.insert(0, '/home/shisong/Qian/3240101591_FinalProject/src')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from constants import *
 
 

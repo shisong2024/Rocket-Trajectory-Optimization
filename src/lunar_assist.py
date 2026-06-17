@@ -1,3 +1,4 @@
+import os
 """
 Lunar gravity assist (gravity slingshot) implementation.
 Both analytical hyperbolic deflection model and numerical simulation.
@@ -6,7 +7,7 @@ Both analytical hyperbolic deflection model and numerical simulation.
 import numpy as np
 from typing import Tuple, Dict, Optional, Literal
 import sys
-sys.path.insert(0, '/home/shisong/Qian/3240101591_FinalProject/src')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from constants import *
 from ephemeris import get_state
 from nbody import Body, NBodyIntegrator

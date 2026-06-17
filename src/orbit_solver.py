@@ -1,3 +1,4 @@
+import os
 """
 Main mission orbit solver for Earth → Moon → Sun → Earth trajectory.
 Combines patched conics, lunar gravity assist, and N-body simulation.
@@ -8,7 +9,7 @@ from datetime import datetime, timedelta
 from typing import Dict, Tuple, Optional, Literal
 import json
 import sys
-sys.path.insert(0, '/home/shisong/Qian/3240101591_FinalProject/src')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from constants import *
 from conic import PatchedConic
 from ephemeris import get_state
