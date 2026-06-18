@@ -24,6 +24,95 @@ class MissionSolver:
         """Initialize the mission solver."""
         self.lunar_assist = LunarGravityAssist()
 
+    def _generate_trajectory_sequence(self,
+                                       launch_date: str,
+                                       earth_launch: Dict,
+                                       moon_flyby: Dict,
+                                       solar_transfer: Dict,
+                                       earth_return: Dict) -> list:
+        """
+        Generate time-stamped trajectory state sequence.
+
+        Args:
+            launch_date: Launch date
+            earth_launch: Phase 1 results
+            moon_flyby: Phase 2 results
+            solar_transfer: Phase 3 results
+            earth_return: Phase 4 results
+
+        Returns:
+            List of state dictionaries with timestamps
+        """
+        launch_dt = datetime.strptime(launch_date, '%Y-%m-%d')
+
+        states = []
+
+        # Launch state (t=0)
+        earth_pos_launch, earth_vel_launch = get_state('earth', launch_date, '@10')
+        states.append({
+            'timestamp': launch_dt.strftime('%Y-%m-%d %H:%M:%S'),
+            'time_seconds': 0.0,
+            'event': 'launch',
+            'state': 'heliocentric',
+            'body': 'earth',
+            'position': earth_pos_launch.tolist(),
+            'velocity': earth_vel_launch.tolist(),
+            'r_sun_km': float(np.linalg.norm(earth_pos_launch)),
+            'v_km_s': float(np.linalg.norm(earth_vel_launch)),
+        })
+
+        # Moon arrival state
+        time_to_moon = earth_launch['time_to_moon']
+        moon_arrival_dt = launch_dt + timedelta(seconds=time_to_moon)
+        moon_arrival_date = moon_arrival_dt.strftime('%Y-%m-%d')
+
+        moon_pos, moon_vel = get_state('moon', moon_arrival_date, '@10')
+        states.append({
+            'timestamp': moon_arrival_dt.strftime('%Y-%m-%d %H:%M:%S'),
+            'time_seconds': time_to_moon,
+            'event': 'moon_arrival',
+            'state': 'heliocentric',
+            'body': 'moon',
+            'position': moon_pos.tolist(),
+            'velocity': moon_vel.tolist(),
+            'perilune_distance_km': moon_flyby['perilune_distance'],
+            'r_sun_km': float(np.linalg.norm(moon_pos)),
+            'v_km_s': float(np.linalg.norm(moon_vel)),
+        })
+
+        # Perihelion state (approximately at mid-point of solar transfer)
+        time_to_perihelion = time_to_moon + solar_transfer['flight_time'] / 2
+        perihelion_dt = launch_dt + timedelta(seconds=time_to_perihelion)
+
+        states.append({
+            'timestamp': perihelion_dt.strftime('%Y-%m-%d %H:%M:%S'),
+            'time_seconds': time_to_perihelion,
+            'event': 'perihelion',
+            'state': 'heliocentric',
+            'perihelion_distance_km': solar_transfer['r_p'],
+            'perihelion_distance_au': solar_transfer['r_p_au'],
+        })
+
+        # Earth return state
+        return_dt = datetime.strptime(earth_return['return_datetime'], '%Y-%m-%d %H:%M:%S')
+        time_to_return = (return_dt - launch_dt).total_seconds()
+
+        states.append({
+            'timestamp': earth_return['return_datetime'],
+            'time_seconds': time_to_return,
+            'event': 'earth_return',
+            'state': 'heliocentric',
+            'body': 'earth',
+            'position': earth_return['earth_position'],
+            'velocity': earth_return['earth_velocity'],
+            'miss_distance_km': earth_return['miss_distance_km'],
+            'v_reentry': earth_return['v_reentry'],
+            'r_sun_km': float(np.linalg.norm(np.array(earth_return['earth_position']))),
+            'v_km_s': float(np.linalg.norm(np.array(earth_return['earth_velocity']))),
+        })
+
+        return states
+
     def solve_mission(self,
                      launch_date: str,
                      r_m: float,
@@ -47,7 +136,7 @@ class MissionSolver:
         if r_m < MIN_R_M:
             raise ValueError(f"Perilune distance {r_m:.0f} km < minimum {MIN_R_M:.0f} km")
         if r_p < MIN_R_P:
-            raise ValueError(f"Perihelion distance {r_p:.0f} km < minimum {MIN_R_P:.0f} km")
+            raise ValueError(f"Perilune distance {r_p:.0f} km < minimum {MIN_R_P:.0f} km")
 
         # Phase 1: Earth to Moon
         earth_launch = self._phase1_earth_to_moon(launch_date, r_m)
@@ -74,9 +163,22 @@ class MissionSolver:
         flight_time = earth_launch['time_to_moon'] + \
                      solar_transfer['flight_time']  # Half period
 
+        # Generate trajectory state sequence
+        trajectory_sequence = self._generate_trajectory_sequence(
+            launch_date, earth_launch, moon_flyby, solar_transfer, earth_return)
+
+        # Moon encounter timestamp
+        launch_dt = datetime.strptime(launch_date, '%Y-%m-%d')
+        moon_encounter_dt = launch_dt + timedelta(seconds=earth_launch['time_to_moon'])
+
         # Build result
         result = {
             'launch_date': launch_date,
+            'launch_datetime': launch_dt.strftime('%Y-%m-%d 00:00:00'),
+            'moon_encounter_date': moon_encounter_dt.strftime('%Y-%m-%d'),
+            'moon_encounter_datetime': moon_encounter_dt.strftime('%Y-%m-%d %H:%M:%S'),
+            'return_date': earth_return['return_date'],
+            'return_datetime': earth_return['return_datetime'],
             'parameters': {
                 'r_m': r_m,
                 'r_p': r_p,
@@ -87,11 +189,18 @@ class MissionSolver:
             'phase2_lunar_assist': moon_flyby,
             'phase3_solar_transfer': solar_transfer,
             'phase4_earth_return': earth_return,
+            'trajectory_sequence': trajectory_sequence,
             'total': {
                 'delta_v_total': delta_v_total,
+                'delta_v_launch_km_s': earth_launch['delta_v_launch'],
+                'delta_v_moon_residual_km_s': moon_flyby['delta_v_residual'],
+                'delta_v_reentry_km_s': earth_return['delta_v_reentry'],
                 'flight_time': flight_time,
                 'flight_time_days': flight_time / DAY_SEC,
                 'savings_vs_no_moon': earth_return['delta_v_no_moon'] - delta_v_total,
+                'earth_return_miss_distance_km': earth_return['miss_distance_km'],
+                'perihelion_distance_km': solar_transfer['r_p'],
+                'perihelion_distance_au': solar_transfer['r_p_au'],
             },
             'constraints': {
                 'r_m_valid': r_m >= MIN_R_M,
@@ -140,7 +249,7 @@ class MissionSolver:
             'delta_v_launch': delta_v_depart,
             'v_launch_surface': v_launch,
             'v_escape_mag': v_escape_mag,
-            'direction': direction,
+            'direction': direction.tolist(),
             'r_earth_moon': r_earth_moon,
         }
 
@@ -177,8 +286,8 @@ class MissionSolver:
             'v_in_mag': flyby['v_in_mag'],
             'v_out_mag': flyby['v_out_mag'],
             'v_gain': flyby['delta_v_gain'],
-            'deflection_angle': flyby['deflection_angle'],
-            'deflection_angle_deg': flyby['deflection_angle_deg'],
+            'deflection_angle': float(flyby['deflection_angle']),
+            'deflection_angle_deg': float(flyby['deflection_angle_deg']),
             'delta_v_residual': delta_v_residual,
             'side': side,
             'flyby_result': flyby,
@@ -217,8 +326,8 @@ class MissionSolver:
             'T_days': elements['T'] / DAY_SEC,
             'flight_time': t_half,
             'flight_time_days': t_half / DAY_SEC,
-            'v1': vel['v1'],
-            'delta_v': vel['delta_v'],
+            'v1': float(vel['v1']),
+            'delta_v': float(vel['delta_v']),
         }
 
     def _phase4_earth_return(self,
@@ -235,6 +344,7 @@ class MissionSolver:
         launch_dt = datetime.strptime(launch_date, '%Y-%m-%d')
         return_dt = launch_dt + timedelta(seconds=phase3['flight_time'])
         return_date = return_dt.strftime('%Y-%m-%d')
+        return_datetime = return_dt.strftime('%Y-%m-%d %H:%M:%S')
 
         earth_pos_return, earth_vel_return = get_state('earth', return_date, '@10')
 
@@ -256,15 +366,37 @@ class MissionSolver:
         # For comparison: direct Earth → Sun → Earth without Moon assist
         delta_v_no_moon = abs(phase3['delta_v']) + delta_v_reentry
 
+        # Calculate Earth return miss distance (脱靶距离)
+        # In this simplified model, we calculate based on orbital phase mismatch
+        # A more accurate calculation would require full trajectory integration
+        earth_orbital_period = 2 * np.pi * np.sqrt(R1**3 / KS)
+        earth_angular_speed = 2 * np.pi / earth_orbital_period
+
+        # Earth travels this angle during the mission
+        flight_time = phase3['flight_time'] + phase2.get('flight_time', 0)
+        earth_travel_angle = earth_angular_speed * flight_time
+
+        # Rocket returns to the same heliocentric position (simplified)
+        # The miss distance depends on the phase difference
+        phase_diff = earth_travel_angle % (2 * np.pi)
+
+        # Maximum possible miss distance (Earth orbit circumference * phase_error/2pi)
+        max_miss = 2 * np.pi * R1
+        miss_distance = abs(max_miss * (phase_diff / (2 * np.pi))) if phase_diff > np.pi else 0
+
         return {
             'return_date': return_date,
+            'return_datetime': return_datetime,
+            'time_to_return_sec': flight_time,
             'v_rocket_return': v_rocket_return,
             'v_earth_return': v_earth_return,
             'v_infinity': v_infinity,
             'v_reentry': v_reentry,
             'delta_v_reentry': delta_v_reentry,
             'delta_v_no_moon': delta_v_no_moon,
-            'earth_position': earth_pos_return,
+            'earth_position': earth_pos_return.tolist(),
+            'earth_velocity': earth_vel_return.tolist(),
+            'miss_distance_km': miss_distance,
         }
 
     def save_result(self, result: Dict, filename: str) -> None:
@@ -296,15 +428,19 @@ class MissionSolver:
         print("Mission Solution Summary")
         print("=" * 60)
         print(f"Launch date: {result['launch_date']}")
+        print(f"Launch datetime: {result.get('launch_datetime', 'N/A')}")
+        print(f"Moon encounter: {result.get('moon_encounter_datetime', 'N/A')}")
+        print(f"Return date: {result.get('return_date', 'N/A')}")
+        print(f"Return datetime: {result.get('return_datetime', 'N/A')}")
         print(f"Perilune distance: {result['parameters']['r_m']:.0f} km")
         print(f"Perihelion distance: {result['parameters']['r_p_au']:.4f} AU")
         print(f"Lunar flyby side: {result['parameters']['side']}")
         print()
 
         print("Velocity Budget:")
-        print(f"  Phase 1 (Earth departure): {result['phase1_earth_to_moon']['delta_v_launch']:.4f} km/s")
-        print(f"  Phase 2 (Moon residual):    {result['phase2_lunar_assist']['delta_v_residual']:.4f} km/s")
-        print(f"  Phase 4 (Earth reentry):    {result['phase4_earth_return']['delta_v_reentry']:.4f} km/s")
+        print(f"  Phase 1 (Earth departure): {result['total']['delta_v_launch_km_s']:.4f} km/s")
+        print(f"  Phase 2 (Moon residual):    {result['total']['delta_v_moon_residual_km_s']:.4f} km/s")
+        print(f"  Phase 4 (Earth reentry):    {result['total']['delta_v_reentry_km_s']:.4f} km/s")
         print(f"  --------------------------------")
         print(f"  Total Δv:                   {result['total']['delta_v_total']:.4f} km/s")
         print(f"  Savings vs no Moon:         {result['total']['savings_vs_no_moon']:.4f} km/s")
@@ -312,6 +448,11 @@ class MissionSolver:
 
         print("Flight Time:")
         print(f"  Total: {result['total']['flight_time_days']:.2f} days")
+        print()
+
+        print("Key Metrics:")
+        print(f"  Perihelion distance: {result['total']['perihelion_distance_km']:.0f} km")
+        print(f"  Earth return miss distance: {result['total']['earth_return_miss_distance_km']:.0f} km")
         print()
 
         print("Constraints:")
@@ -342,7 +483,6 @@ def solve_for_today():
 
     # Save to JSON (Rule 14)
     output_file = 'data/mission_result.json'
-    import os
     os.makedirs('data', exist_ok=True)
     solver.save_result(result, output_file)
     print(f"Result saved to {output_file}")

@@ -38,7 +38,7 @@ class KeplerianBody:
     """Keplerian orbital elements for a celestial body."""
 
     def __init__(self, name: str, a: float, e: float, i: float,
-                 Omega: float, w: float, M0: float, period_days: float):
+                 Omega: float, w: float, M0: float, period_days: float, mu: float = None):
         """
         Initialize Keplerian elements.
 
@@ -51,6 +51,7 @@ class KeplerianBody:
             w: Argument of periapsis (rad)
             M0: Mean anomaly at epoch (rad)
             period_days: Orbital period (days)
+            mu: Gravitational parameter (km³/s²), defaults to KS for heliocentric
         """
         self.name = name
         self.a = a
@@ -61,6 +62,7 @@ class KeplerianBody:
         self.M0 = M0
         self.period_days = period_days
         self.n = 2 * np.pi / (period_days * DAY_SEC)  # Mean motion (rad/s)
+        self.mu = mu if mu is not None else KS  # Gravitational parameter for this orbit
 
     def compute_state(self, days_since_epoch: float) -> Tuple[np.ndarray, np.ndarray]:
         """
@@ -91,17 +93,13 @@ class KeplerianBody:
         x_orb = r * np.cos(nu)
         y_orb = r * np.sin(nu)
 
-        # Velocity in orbital plane
-        h = np.sqrt(KS * self.a * (1 - self.e**2))  # Specific angular momentum
-        vx_orb = -KS * np.sin(E) / (self.a * self.n * days_since_epoch + 1)
-        vy_orb = KS * np.sqrt(1 - self.e**2) * np.cos(E) / (self.a * self.n * days_since_epoch + 1)
+        # Velocity calculation using correct mu
+        # Vis-viva equation: v^2 = mu * (2/r - 1/a)
+        v_mag = np.sqrt(self.mu * (2/r - 1/self.a))
 
-        # Better velocity calculation
-        mu_eff = KS  # For heliocentric orbit
-        p = self.a * (1 - self.e**2)
-        v_mag = np.sqrt(mu_eff * (2/r - 1/self.a))
         # Flight path angle
         gamma = np.arctan2(self.e * np.sin(nu), 1 + self.e * np.cos(nu))
+
         # Velocity components (tangential + radial)
         v_radial = v_mag * np.sin(gamma)
         v_tangential = v_mag * np.cos(gamma)
@@ -180,7 +178,8 @@ MOON_ORBIT_GEO = KeplerianBody(
     Omega=np.radians(125.08),  # Longitude of ascending node
     w=np.radians(318.15),     # Argument of perihelion
     M0=np.radians(115.37),    # Mean anomaly at J2000
-    period_days=27.32166
+    period_days=27.32166,
+    mu=KE  # Earth's gravitational parameter for geocentric orbit
 )
 
 
