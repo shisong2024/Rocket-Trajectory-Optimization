@@ -199,7 +199,7 @@ def compare_2d_3d(t0_jd, n_dates=30, cache_dir='data'):
 
 def plot_3d_trajectory(t0_jd, r_m, r_p, output_dir='data'):
     """Create 3D trajectory visualization."""
-    set_style()
+    import matplotlib.pyplot as plt
     os.makedirs(output_dir, exist_ok=True)
 
     fig = plt.figure(figsize=(12, 10))

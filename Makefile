@@ -44,3 +44,4 @@ clean:
 	rm -f $(PROJ_DIR)/report.pdf
 	rm -f $(PROJ_DIR)/data/*.pdf $(PROJ_DIR)/data/*.png $(PROJ_DIR)/data/*.mp4
 	rm -f $(PROJ_DIR)/data/*.json $(PROJ_DIR)/data/*.csv $(PROJ_DIR)/data/*.npz
+	rm -rf $(PROJ_DIR)/data/anim_frames

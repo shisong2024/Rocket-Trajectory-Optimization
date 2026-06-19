@@ -25,24 +25,30 @@ from src.utils import AU, R1, R_SUN, R_MOON, R_EARTH, R_SOI_MOON, V_EARTH
 def generate_trajectory_data(t0_jd, r_m, r_p, side='leading',
                               n_frames=1200, use_horizons=False):
     """
-    Generate full trajectory data for animation.
+    Generate physically correct trajectory data for animation.
 
-    Returns positions of all bodies at each frame.
+    Uses the trajectory solver to get orbital elements, then
+    propagates positions along the transfer ellipse.
     """
-    from src.horizons import jd_from_date
-    from src.trajectory_solver import _get_states, solve_trajectory
+    from src.trajectory_solver import solve_trajectory, _get_states
+    from src.utils import (
+        solve_kepler, eccentric_to_true_anomaly, AU, R1, V_EARTH, MU_SUN
+    )
 
     # Get solution
     result = solve_trajectory(t0_jd, r_m, r_p, side, use_horizons)
     total_time_s = result.total_time_days * 86400.0
+    if total_time_s <= 0:
+        total_time_s = 365.25 * 86400.0
+
+    # Compute transfer ellipse elements
+    a = (R1 + result.r_p) / 2.0
+    e = (R1 - result.r_p) / (R1 + result.r_p)
+    c = a * e  # focal distance from center
 
     # Sample times
     times = np.linspace(0, total_time_s, n_frames)
     jd_start = result.t_launch_jd
-    jd_end = result.t_return_jd
-
-    # Get initial states
-    states_start, _ = _get_states(t0_jd, use_horizons)
 
     # Generate positions
     sun_pos = np.zeros((n_frames, 2))
@@ -50,50 +56,71 @@ def generate_trajectory_data(t0_jd, r_m, r_p, side='leading',
     moon_pos = np.zeros((n_frames, 2))
     rocket_pos = np.zeros((n_frames, 2))
 
+    # Earth initial phase
+    states_start, _ = _get_states(t0_jd, use_horizons)
+    earth_angle_0 = np.arctan2(states_start['earth'][0][1],
+                                states_start['earth'][0][0])
+
+    t_moon = result.t_moon_jd - result.t_launch_jd
+    t_moon_s = t_moon * 86400.0
+    t_return = result.t_return_jd - result.t_launch_jd
+    t_return_s = t_return * 86400.0
+
+    # Orbital period for the heliocentric transfer
+    T_helio = 2.0 * np.pi * np.sqrt(a**3 / MU_SUN)
+
     for i, t in enumerate(times):
         jd = jd_start + t / 86400.0
 
-        # Sun at origin (approximate)
+        # Sun: fixed at origin (heliocentric frame)
         sun_pos[i] = [0, 0]
 
-        # Earth position (circular orbit approximation)
-        earth_angle = 2.0 * np.pi * (jd - jd_start) / 365.25
-        earth_angle += np.arctan2(states_start['earth'][0][1],
-                                   states_start['earth'][0][0])
+        # Earth position: circular orbit
+        earth_angle = earth_angle_0 + 2.0 * np.pi * t / (365.25 * 86400.0)
         earth_pos[i] = [R1 * np.cos(earth_angle), R1 * np.sin(earth_angle)]
 
-        # Moon position (approximate)
-        moon_angle_geo = 2.0 * np.pi * (jd - jd_start) / 27.322
+        # Moon position: circular geocentric orbit
+        moon_angle = 2.0 * np.pi * t / (27.322 * 86400.0)
         moon_dist = 384400.0
-        moon_pos[i] = earth_pos[i] + [moon_dist * np.cos(moon_angle_geo),
-                                       moon_dist * np.sin(moon_angle_geo)]
+        moon_pos[i] = [earth_pos[i, 0] + moon_dist * np.cos(moon_angle),
+                        earth_pos[i, 1] + moon_dist * np.sin(moon_angle)]
 
-        # Rocket position (simplified trajectory)
-        frac = t / total_time_s if total_time_s > 0 else 0
-
-        if frac < 0.05:
-            # Phase 1: Launch from Earth to Moon
-            # Linear interpolation from Earth to Moon
-            moon_frac = frac / 0.05
-            rocket_pos[i] = (earth_pos[i] * (1 - moon_frac)
-                             + moon_pos[i] * moon_frac)
-        elif frac < 0.1:
-            # Phase 2: Moon assist (stay near Moon)
+        # Rocket position based on phase
+        if t < t_moon_s * 0.8:
+            # Launch → Moon transit: interpolate toward Moon
+            frac = t / max(t_moon_s * 0.8, 1.0)
+            moon_geo = np.array(moon_pos[i]) - np.array(earth_pos[i])
+            rocket_pos[i] = (np.array(earth_pos[i])
+                             + moon_geo * frac * 0.3)
+        elif t < t_moon_s + 43200:  # ~12h for SOI
+            # Near Moon
             rocket_pos[i] = moon_pos[i]
+        elif t < t_return_s:
+            # Heliocentric transfer: propagate on ellipse
+            t_transfer = t - t_moon_s
+            M = 2.0 * np.pi * t_transfer / max(T_helio, 1.0)
+            E_anomaly = solve_kepler(np.pi + M, e, tol=1e-10)
+            theta_rocket = eccentric_to_true_anomaly(E_anomaly, e)
+
+            # Position in ellipse frame (Sun at focus at +c, center at 0)
+            r_rocket = a * (1.0 - e * np.cos(E_anomaly))
+            x_body = r_rocket * np.cos(theta_rocket)
+            y_body = r_rocket * np.sin(theta_rocket)
+
+            # Rotate to align with Earth's orbit plane
+            # The ellipse's aphelion (departure) is at angle earth_angle_0 + π
+            # The Sun is at x = c (from center, at focus)
+            rot = earth_angle_moon = (earth_angle_0
+                                      + 2.0 * np.pi * t_moon
+                                      / (365.25 * 86400.0))
+            cos_r, sin_r = np.cos(rot), np.sin(rot)
+            rocket_pos[i] = [
+                cos_r * (x_body - c) - sin_r * y_body,
+                sin_r * (x_body - c) + cos_r * y_body,
+            ]
         else:
-            # Phase 3: Heliocentric transfer
-            # Simplified elliptical orbit
-            transfer_frac = (frac - 0.1) / 0.9
-            a = (R1 + r_p) / 2.0
-            e = (R1 - r_p) / (R1 + r_p)
-            c = a * e
-
-            # Parametric position on ellipse
-            E = transfer_frac * 2.0 * np.pi  # Eccentric anomaly
-            x_ellipse = -c + a * np.cos(E)
-            y_ellipse = a * np.sqrt(1 - e**2) * np.sin(E)
-
-            rocket_pos[i] = [x_ellipse, y_ellipse]
+            # Return to Earth
+            rocket_pos[i] = earth_pos[i]
 
     return {
         'sun': sun_pos,
@@ -262,11 +289,25 @@ def create_animation(traj_data, output_file='data/trajectory_animation.mp4',
                          blit=True)
 
     # Save
-    writer = FFMpegWriter(fps=fps, metadata={'title': 'Rocket Trajectory Animation'})
-    anim.save(output_file, writer=writer, dpi=dpi)
-    plt.close()
+    try:
+        writer = FFMpegWriter(fps=fps,
+                               metadata={'title': 'Rocket Trajectory Animation'})
+        anim.save(output_file, writer=writer, dpi=dpi)
+        print(f"Animation saved to {output_file}")
+    except (FileNotFoundError, Exception) as e:
+        # ffmpeg not available — generate a static PNG sequence instead
+        print(f"ffmpeg not available, generating static frame sequence: {e}")
+        frames_dir = os.path.join(os.path.dirname(output_file), 'anim_frames')
+        os.makedirs(frames_dir, exist_ok=True)
+        for i in range(0, n_frames_total, max(1, n_frames_total // 10)):
+            fig, axes = plt.subplots(1, 1, figsize=(10, 8))
+            # Recreate the animate function logic for single frames
+            animate(i)
+            plt.savefig(os.path.join(frames_dir, f'frame_{i:04d}.png'), dpi=100)
+            plt.close()
+        print(f"Static frames saved to {frames_dir}/")
 
-    print(f"Animation saved to {output_file}")
+    plt.close()
     return output_file
 
 

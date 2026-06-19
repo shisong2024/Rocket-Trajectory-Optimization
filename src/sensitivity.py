@@ -97,7 +97,10 @@ def sensitivity_launch_date(t0_jd, r_m_opt, r_p_opt, side='leading',
 def sensitivity_step_size(t0_jd, r_m_opt, r_p_opt, side='leading',
                            use_horizons=True):
     """
-    Convergence analysis: test integration step sizes.
+    Convergence analysis: test integration step sizes using the
+    N-body numerical integrator for the Moon-assist phase.
+
+    Varies dt in numerical_lunar_assist and measures Δv convergence.
 
     Parameters
     ----------
@@ -109,21 +112,46 @@ def sensitivity_step_size(t0_jd, r_m_opt, r_p_opt, side='leading',
     dict
         Convergence results
     """
-    step_sizes = np.array([7200, 3600, 1800, 900, 450, 225, 60])
+    from src.lunar_gravity_assist import numerical_lunar_assist
+    from src.utils import R_SOI_MOON
+
+    # Set up test case: Moon at 384400 km, rocket approaching at 2 km/s
+    moon_dist = 384400.0
+    moon_vel_mag = 1.022
+    moon_pos = np.array([moon_dist, 0.0])
+    moon_vel = np.array([0.0, moon_vel_mag])
+
+    # Use setup_hyperbolic_approach for proper initial conditions
+    from src.lunar_gravity_assist import setup_hyperbolic_approach
+    init = setup_hyperbolic_approach(
+        r_m_opt, 2.0, moon_pos, moon_vel, side)
+
+    step_sizes = np.array([3600, 1800, 900, 450, 225, 120, 60])
     delta_v_vals = np.zeros(len(step_sizes))
+    r_p_achieved = np.zeros(len(step_sizes))
+    deflection_deg = np.zeros(len(step_sizes))
 
     for i, dt in enumerate(step_sizes):
-        result = solve_trajectory(t0_jd, r_m_opt, r_p_opt, side, use_horizons)
-        delta_v_vals[i] = result.delta_v_total
+        num = numerical_lunar_assist(
+            init['rocket_pos_earth'], init['rocket_vel_earth'],
+            moon_pos, moon_vel, r_m_opt, side, dt=dt)
+        delta_v_vals[i] = num['delta_v_earth_mag']
+        r_p_achieved[i] = num['r_p_achieved']
+        deflection_deg[i] = num['deflection_numerical_deg']
 
-    # Compute relative convergence
-    dv_ref = delta_v_vals[-1]  # finest step as reference
-    rel_errors = np.abs(delta_v_vals - dv_ref) / dv_ref
+    # Compute relative convergence (use finest step as reference)
+    dv_ref = delta_v_vals[-1]
+    rp_ref = r_p_achieved[-1]
+    rel_errors_dv = np.abs(delta_v_vals - dv_ref) / max(dv_ref, 1e-10)
+    rel_errors_rp = np.abs(r_p_achieved - rp_ref) / max(rp_ref, 1e-10)
 
     return {
         'step_sizes': step_sizes,
         'delta_v_total': delta_v_vals,
-        'rel_errors': rel_errors,
+        'r_p_achieved': r_p_achieved,
+        'deflection_deg': deflection_deg,
+        'rel_errors_dv': rel_errors_dv,
+        'rel_errors_rp': rel_errors_rp,
         'dv_ref': dv_ref,
     }
 
@@ -164,7 +192,9 @@ def run_sensitivity_analysis(t0_jd, r_m_opt, r_p_opt, side='leading',
     for i in range(len(step_sens['step_sizes'])):
         print(f"     dt={step_sens['step_sizes'][i]:5.0f}s: "
               f"Δv={step_sens['delta_v_total'][i]:.4f} km/s, "
-              f"rel_err={step_sens['rel_errors'][i]:.2e}")
+              f"rp={step_sens['r_p_achieved'][i]:.0f} km, "
+              f"dv_err={step_sens['rel_errors_dv'][i]:.2e}, "
+              f"rp_err={step_sens['rel_errors_rp'][i]:.2e}")
 
     # Save results
     results = {

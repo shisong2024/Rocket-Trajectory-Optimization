@@ -2,15 +2,15 @@
   "optimal": {
     "t0_star_jd": 2461041.5,
     "t0_star_date": "2026-01-01",
-    "r_m_star_km": 49953.77886509763,
-    "r_p_star_km": 67318574.89800484,
-    "r_p_star_AU": 0.44999687885266704,
-    "delta_v_total_star": 23.459061538842164,
-    "delta_v_launch": 11.715050149273795,
+    "r_m_star_km": 1883.6211349023743,
+    "r_p_star_km": 67318286.32743192,
+    "r_p_star_AU": 0.4499949498775314,
+    "delta_v_total_star": 24.989652189583275,
+    "delta_v_launch": 12.14572698785705,
     "delta_v_moon": 0.0,
-    "delta_v_reentry": 11.744011389568367,
-    "total_time_days": 269.0662366341199,
-    "energy_saving_pct": 8.676310504727445
+    "delta_v_reentry": 12.843925201726224,
+    "total_time_days": 225.36165058491602,
+    "energy_saving_pct": 2.7180094982775778
   },
   "n_dates": 5
 }

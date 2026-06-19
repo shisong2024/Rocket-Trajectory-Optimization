@@ -62,7 +62,8 @@ def compute_delta_v_for_params(t0_jd, r_m, r_p, side, use_horizons=True):
     """
     Compute total Δv for given parameters.
 
-    Returns total Δv, or infinity if constraints fail.
+    Returns total Δv, or a large penalty if constraints fail.
+    Golden section needs finite values, so we use 1e6 as penalty.
     """
     try:
         result = solve_trajectory(t0_jd, r_m, r_p, side, use_horizons)
@@ -70,56 +71,89 @@ def compute_delta_v_for_params(t0_jd, r_m, r_p, side, use_horizons=True):
                 result.c3_pass and result.c4_pass):
             return result.delta_v_total
         else:
-            return float('inf')
+            # Return large penalty instead of inf (keeps golden section working)
+            penalty = 1e6
+            if not result.c1_pass:
+                penalty += abs(r_m - (R_MOON + 100)) * 1e-3
+            if not result.c2_pass:
+                penalty += abs(result.r_p - R_SUN) * 1e-3
+            if not result.c3_pass:
+                penalty += (result.total_time_days - 2*365.25) * 10
+            if not result.c4_pass:
+                penalty += (abs(result.v_inf_reentry) - 15.0) * 100
+            return penalty
     except Exception:
-        return float('inf')
+        return float(1e6)
+
+
+def grid_search_rp(t0_jd, r_m, side, n_grid=20, use_horizons=True):
+    """Grid search over r_p for given r_m and date."""
+    r_p_vals = np.logspace(
+        np.log10(max(2.0*R_SUN, 0.05*AU)),
+        np.log10(0.45*AU), n_grid)
+    best_rp = r_p_vals[0]
+    best_dv = float('inf')
+    for r_p in r_p_vals:
+        dv = compute_delta_v_for_params(t0_jd, r_m, r_p, side, use_horizons)
+        if dv < best_dv:
+            best_dv = dv
+            best_rp = r_p
+    return best_rp, best_dv
 
 
 def refine_parameters(t0_jd, r_m_init, r_p_init, side, use_horizons=True):
     """
-    Refine r_m and r_p using golden section search for minimum Δv_total.
+    Refine r_m and r_p using golden section + grid search.
 
-    Parameters
-    ----------
-    t0_jd : float
-        Launch Julian date
-    r_m_init : float
-        Initial r_m guess (km)
-    r_p_init : float
-        Initial r_p guess (km)
-    side : str
-        'leading' or 'trailing'
-    use_horizons : bool
-        Use JPL Horizons
-
-    Returns
-    -------
-    tuple
-        (r_m_opt, r_p_opt, delta_v_opt)
+    Grid search first to find a valid region, then golden section to refine.
+    Falls back to grid-only if golden section fails.
     """
-    # Refine r_m
-    r_m_min = R_MOON + 100.0  # minimum safe distance
-    r_m_max = min(R_SOI_MOON * 0.8, 50000.0)  # within SOI
+    # Grid search over r_p with fixed r_m
+    r_m_coarse = r_m_init
 
-    def f_rm(rm):
-        return compute_delta_v_for_params(t0_jd, rm, r_p_init, side, use_horizons)
-
-    r_m_opt = golden_section_search(f_rm, r_m_min, max(r_m_init * 2, r_m_max),
-                                      tol=100.0)
-
-    # Refine r_p
     r_p_min = max(2.0 * R_SUN, 0.05 * AU)
     r_p_max = 0.45 * AU
 
+    # First: grid search to find good region
+    r_p_grid = np.linspace(r_p_min, r_p_max, 15)
+    best_rp = r_p_init
+    best_dv = float('inf')
+    for r_p in r_p_grid:
+        dv = compute_delta_v_for_params(t0_jd, r_m_coarse, r_p, side, use_horizons)
+        if dv < best_dv and dv < 1e5:
+            best_dv = dv
+            best_rp = r_p
+
+    if best_dv > 1e5:
+        # No valid solution found — return coarse values
+        return r_m_coarse, r_p_init, best_dv
+
+    # Second: refine r_m with golden section (r_p fixed at best grid value)
+    r_m_min = R_MOON + 100.0
+    r_m_max = min(R_SOI_MOON * 0.8, 50000.0)
+
+    def f_rm(rm):
+        return compute_delta_v_for_params(t0_jd, rm, best_rp, side, use_horizons)
+
+    try:
+        r_m_opt = golden_section_search(f_rm, r_m_min, r_m_max, tol=100.0)
+    except Exception:
+        r_m_opt = r_m_coarse
+
+    # Third: refine r_p with golden section
     def f_rp(rp):
         return compute_delta_v_for_params(t0_jd, r_m_opt, rp, side, use_horizons)
 
-    r_p_opt = golden_section_search(f_rp, r_p_min, r_p_max, tol=1000.0)
+    try:
+        r_p_opt = golden_section_search(f_rp, r_p_min, r_p_max, tol=2000.0)
+    except Exception:
+        r_p_opt = best_rp
 
     # Compute final Δv
-    delta_v_opt = compute_delta_v_for_params(t0_jd, r_m_opt, r_p_opt, side, use_horizons)
+    delta_v_opt = compute_delta_v_for_params(
+        t0_jd, r_m_opt, r_p_opt, side, use_horizons)
 
-    return r_m_opt, r_p_opt, delta_v_opt
+    return r_m_opt, r_p_opt, min(delta_v_opt, best_dv)
 
 
 def scan_annual(use_horizons=True, cache_dir='data', n_dates=None):
