@@ -1,0 +1,47 @@
+{
+  "r_p_AU": {
+    "expected": 0.2,
+    "computed": 0.2,
+    "rel_err": 0.0
+  },
+  "a_AU": {
+    "expected": 0.6,
+    "computed": 0.6,
+    "rel_err": 0.0
+  },
+  "e": {
+    "expected": 0.6667,
+    "computed": 0.6666666666666667,
+    "rel_err": 4.999750012482172e-05
+  },
+  "p_AU": {
+    "expected": 0.3333,
+    "computed": 0.3333333333333334,
+    "rel_err": 0.0001000100010004221
+  },
+  "v1": {
+    "expected": 17.21,
+    "computed": 17.20503802185085,
+    "rel_err": 0.00028831947409359564
+  },
+  "delta_v": {
+    "expected": -12.59,
+    "computed": -12.59496197814915,
+    "rel_err": 0.00039412058372921213
+  },
+  "v_launch": {
+    "expected": 16.84,
+    "computed": 16.84118366478505,
+    "rel_err": 7.028888272264772e-05
+  },
+  "T_days": {
+    "expected": 169.8,
+    "computed": 169.6688629631201,
+    "rel_err": 0.000772302926265726
+  },
+  "half_period_days": {
+    "expected": 84.9,
+    "computed": 84.83443148156005,
+    "rel_err": 0.000772302926265726
+  }
+}
