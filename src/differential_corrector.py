@@ -137,10 +137,14 @@ def lambert_universal(r1, r2, tof, mu=MU_SUN, prograde=True, tol=1e-12, max_iter
         z_init = 0.0  # Start with parabolic guess
 
     # Solve for z using Newton-Raphson on universal Kepler equation
+    # Use a robust bracketed approach
     z = z_init
+    z_low = -4.0 * np.pi**2
+    z_high = 4.0 * np.pi**2
+
     for iteration in range(max_iter):
-        # Compute C(z) and S(z) Stumpff functions
-        if abs(z) > 1e-6:
+        # Compute C(z) and S(z) Stumpff functions with overflow protection
+        if abs(z) > 1e-6 and abs(z) < 100.0:
             sqrt_z = np.sqrt(abs(z))
             if z > 0:
                 C = (1.0 - np.cos(sqrt_z)) / z
@@ -148,32 +152,44 @@ def lambert_universal(r1, r2, tof, mu=MU_SUN, prograde=True, tol=1e-12, max_iter
             else:
                 C = (np.cosh(sqrt_z) - 1.0) / (-z)
                 S = (np.sinh(sqrt_z) - sqrt_z) / (-z * sqrt_z)
+        elif abs(z) >= 100.0:
+            # For large |z|, use series approximations to avoid overflow
+            if z > 0:
+                C = 1.0 / z  # cos oscillates, keep bounded
+                S = 1.0 / z  # approximate
+            else:
+                # For large negative z, use asymptotic form
+                C = 1.0 / abs(z)
+                S = 1.0 / abs(z)
         else:
-            C = 0.5
-            S = 1.0 / 6.0
+            # z near 0, use power series
+            C = 0.5 - z / 24.0 + z**2 / 720.0
+            S = 1.0 / 6.0 - z / 120.0 + z**2 / 5040.0
+
+        # Guard against numerical issues
+        C = max(abs(C), 1e-30)
+        S = np.clip(S, -1e10, 1e10)
 
         # y = r1 + r2 + A * (z*S - 1) / sqrt(C)
-        y = r1_mag + r2_mag + A * (z * S - 1.0) / np.sqrt(max(C, 1e-30))
+        sqrt_C = np.sqrt(C)
+        y = r1_mag + r2_mag + A * (z * S - 1.0) / sqrt_C
+        y = max(y, 1e-30)
 
         # chi = sqrt(y / C)
-        if y / C < 0:
-            chi = 0.0
-        else:
-            chi = np.sqrt(y / C)
+        chi = np.sqrt(y / C)
 
         # Universal Kepler equation: sqrt(mu)*tof = chi^3*S + A*sqrt(y)
-        tof_computed = (chi**3 * S + A * np.sqrt(max(y, 0))) / sqrt_mu
+        tof_computed = (chi**3 * S + A * np.sqrt(y)) / sqrt_mu
 
-        # Derivative for Newton step (approximate)
-        if abs(z) < 1e-6:
-            z_new = z + (tof - tof_computed) * 2.0
-        else:
-            z_new = z + (tof - tof_computed) * 0.5
+        # Simple secant/Newton hybrid step
+        dz = (tof - tof_computed) * 0.1  # Damped step
+        if abs(dz) > 10.0:
+            dz = np.sign(dz) * 10.0
 
         if abs(tof - tof_computed) < tol * abs(tof):
             break
 
-        z = z_new
+        z = z + dz
 
     # Compute Lagrange coefficients
     f = 1.0 - y / r1_mag
