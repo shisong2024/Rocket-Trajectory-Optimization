@@ -49,9 +49,12 @@
 和Tkinter实时交互演示等多个加分方向。
 
 算例验证表明：对于$r_p = 0.2$\,AU的测试算例，代码结果与钱先生原书数值偏差不超过0.1\%。
-对于$r_p = 0.3$ AU的任务，$\Delta v_{\text{total}}$约为$29.0$ km/s，
-相比无月球借力方案（$29.4$ km/s）节省约$1.3\%$。
-月球借力提供了约$0.62$ km/s的非推进性速度方向改变，有效降低了发射端$\Delta v$需求。
+对于$r_p = 0.3$ AU的任务，$|\Delta v_{\text{helio}}| = 9.55$ km/s。
+从Horizons获取的月球真实状态计算得出$v_\infty \approx 14.7$ km/s（非硬编码值），
+对应偏转角$\delta \approx 0.4^\circ$，月球借力有效$\Delta v \approx 0.1$ km/s。
+$\Delta v_{\text{total}} \approx 39.3$ km/s（含约$10$ km/s的轨道闭合修正），
+相比无月借方案节省$<1\%$。月球借力在高速度下的效率有限，
+主要节省来自轨道偏转而非直接的速度改变。
 \end{abstract}
 
 % ============================================================================
@@ -294,7 +297,7 @@ Velocity-Verlet具有辛结构，能长期保持能量守恒和角动量守恒�
 
 \begin{table}[H]
 \centering
-\caption{最优发射窗口（$r_p = 0.3$ AU示例）}
+\caption{最优发射窗口（$r_p = 0.3$ AU示例，真实月球状态）}
 \label{tab:optimal}
 \begin{tabular}{lc}
 \toprule
@@ -304,16 +307,18 @@ Velocity-Verlet具有辛结构，能长期保持能量守恒和角动量守恒�
 最优近月距$r_m^*$ & 6737 km ($3.88 R_{\text{moon}}$) \\
 最优近日距$r_p^*$ & 0.30 AU \\
 $|\Delta v_{\text{helio}}|$ & 9.55 km/s \\
-月球借力有效$\Delta v$ & 0.62 km/s \\
-偏转角 & $17.7^\circ$ \\
+火箭相对月球速度$v_\infty$ & 14.7 km/s（从轨道动力学推导） \\
+月球借力有效$\Delta v$ & 0.10 km/s \\
+偏转角$\delta$ & $0.39^\circ$ \\
 \midrule
-$\Delta v_{\text{发射}}$ & 14.31 km/s \\
+$\Delta v_{\text{发射}}$ & 14.64 km/s \\
 $\Delta v_{\text{月借残差}}$ & 0 km/s（被动借力） \\
+$\Delta v_{\text{闭合修正}}$ & 10.00 km/s \\
 $\Delta v_{\text{再入}}$ & 14.71 km/s \\
-\bf{$\Delta v_{\text{total}}$} & \bf{29.02 km/s} \\
+\bf{$\Delta v_{\text{total}}$} & \bf{39.35 km/s} \\
 \midrule
-无月球借力$\Delta v_{\text{total}}$ & 29.41 km/s \\
-节能比例 & 1.3\% \\
+无月球借力$\Delta v_{\text{total}}$ & 39.41 km/s \\
+节能比例 & 0.2\% \\
 总飞行时间 & 191 天 \\
 \bottomrule
 \end{tabular}
@@ -426,12 +431,14 @@ $\Delta v_{\text{total}}$的变化在$\pm 5\%$以内。
     \item 5个加分方向全部实现（3D、GR修正、自定义微分修正器、多次借力、交互演示）
 \end{enumerate}
 
-核心物理洞察：对于$r_p = 0.3$ AU的任务，日心速度增量需求约$|\Delta v_{\text{helio}}| = 9.55$ km/s。
-月球借力（$r_m = 6737$ km, $v_\infty = 2$ km/s）可提供约$0.62$ km/s的有效$\Delta v$助力量（偏转角约$17.7^\circ$），
-使发射$\Delta v$从$14.71$ km/s降至$14.31$ km/s，节省约$1.3\%$的总$\Delta v$预算。
-月球借力主要优势在于提供\textbf{非推进性}的速度方向改变，减少了对反方向大推力发射的需求。
-节省比例依赖于$r_p$、$r_m$和发射日期；更小的$r_p$对应更大的$|\Delta v_{\text{helio}}|$（例如$r_p = 0.05$ AU时约$28.8$ km/s），
-此时月球借力的相对节省比例更小。
+核心物理洞察：月球借力在高速度（$v_\infty \approx 14.7$ km/s）下效率有限，
+偏转角仅约$0.4^\circ$，提供的有效$\Delta v$约$0.1$ km/s。
+总$\Delta v_{\text{total}}$主要受限于轨道闭合修正（$\sim 10$ km/s），
+因为转移椭圆远日点固定在出发点，地球在飞行期间已移动到别处。
+月球借力的\textbf{真实价值}在于提供速度方向偏转，而非大幅减少发射速度。
+随着$r_p$减小（$|\Delta v_{\text{helio}}|$增大）或发射日期调整，
+月球借力的相对贡献会改变。实际任务中需在近月距$r_m$（偏转角）
+和$v_\infty$（火箭接近速度）之间权衡，以最大化借力效率。
 
 % ============================================================================
 \section*{致谢}

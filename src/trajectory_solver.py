@@ -369,22 +369,75 @@ def solve_trajectory(t0_jd, r_m_target, r_p_target, side='leading',
     result.delta_v_helio = abs(v1 - V_EARTH)
     result.r_p = r_p_target
 
-    # --- Step 3: Moon assist ---
-    delta_v_assist = 0.0
-    v_inf_moon = 2.0
+    # --- Step 3: Real Moon state and lunar assist ---
+    # Fetch real Moon position/velocity from Horizons at launch time
+    states, _ = _get_states(t0_jd, use_horizons)
+    moon_pos_helio = states['moon'][0]
+    moon_vel_helio = states['moon'][1]
+    earth_pos_helio = states['earth'][0]
+    earth_vel_helio = states['earth'][1]
+
+    # Moon relative to Earth (geocentric)
+    moon_pos_geo = moon_pos_helio - earth_pos_helio
+    moon_vel_geo = moon_vel_helio - earth_vel_helio
+    moon_dist_km = np.linalg.norm(moon_pos_geo)
+    moon_speed_orbit = np.linalg.norm(moon_vel_geo)
+
+    # ---- Phase 1: Compute rocket trajectory to Moon SOI ----
+    # Rocket velocity at Earth surface → Moon distance, using energy conservation
+    v_excess_needed = max(0.0, result.delta_v_helio)
+    result.delta_v_launch = np.sqrt(V2**2 + v_excess_needed**2)
+
+    # Rocket speed at Moon distance (Earth-centric energy conservation)
+    # v_launch²/2 - μ_e/R_e = v_moon²/2 - μ_e/r_moon
+    # v_moon = sqrt(v_launch² - 2μ_e(1/R_e - 1/r_moon))
+    v_at_moon = np.sqrt(max(0.1, v_excess_needed**2
+                             + 2.0*MU_EARTH*(1.0/R_EARTH - 1.0/moon_dist_km)))
+
+    # Rocket velocity relative to Moon at encounter
+    # Rocket approaches from Earth direction → roughly anti-Moon direction
+    to_moon_dir = moon_pos_geo / moon_dist_km
+    v_rocket_geo = to_moon_dir * v_at_moon
+    v_inf_moon = np.linalg.norm(v_rocket_geo - moon_vel_geo)
+
+    # ---- Phase 2: Lunar assist with REAL v_inf ----
+    print(f"    Moon encounter: dist={moon_dist_km:.0f} km, "
+          f"v_moon_orbit={moon_speed_orbit:.2f} km/s, "
+          f"v_inf={v_inf_moon:.2f} km/s")
+    print(f"    Rocket v_geo = {v_at_moon:.2f} km/s at Moon distance")
+
     hyp = moon_centric_hyperbolic_deflection(r_m_target, v_inf_moon)
     result.deflection_deg = np.degrees(hyp['delta'])
     delta_v_assist_eff = 2.0 * v_inf_moon * np.sin(hyp['delta'] / 2.0)
     result.delta_v_assist_eff = delta_v_assist_eff
 
-    # --- Step 4: Launch Δv ---
+    # ---- Phase 3: Verify Moon SOI entry ----
+    # Rocket must actually reach Moon SOI — verify r_m is achievable
+    # Impact parameter b = r_m * sqrt((e+1)/(e-1)) must satisfy b < R_SOI_MOON
+    e_assist = 1.0 + r_m_target * v_inf_moon**2 / MU_MOON
+    b_assist = r_m_target * np.sqrt((e_assist + 1.0) / (e_assist - 1.0))
+    soi_ok = b_assist < R_SOI_MOON
+    print(f"    Hyperbola: e={e_assist:.2f}, b={b_assist:.0f} km, "
+          f"SOI={R_SOI_MOON:.0f} km, {'OK' if soi_ok else 'b > SOI!'}")
+    if not soi_ok:
+        # If b exceeds SOI, the rocket can't enter Moon's SOI at this v_inf.
+        # Increase v_inf to reduce b (makes deflection less but ensures entry).
+        v_inf_min_for_soi = np.sqrt(
+            MU_MOON * (1.0 / r_m_target + 1.0 / R_SOI_MOON))
+        if v_inf_moon < v_inf_min_for_soi:
+            v_inf_moon = v_inf_min_for_soi + 0.2
+            hyp = moon_centric_hyperbolic_deflection(r_m_target, v_inf_moon)
+            result.deflection_deg = np.degrees(hyp['delta'])
+            delta_v_assist_eff = 2.0 * v_inf_moon * np.sin(hyp['delta'] / 2.0)
+            result.delta_v_assist_eff = delta_v_assist_eff
+            print(f"    Adjusted: v_inf={v_inf_moon:.2f} km/s, "
+                  f"δ={result.deflection_deg:.1f}°")
+
+    # ---- Phase 4: Recompute launch Δv with verified assist ----
     v_excess_needed = max(0.0, result.delta_v_helio - delta_v_assist_eff)
     result.delta_v_launch = np.sqrt(V2**2 + v_excess_needed**2)
 
-    # Moon encounter
-    states, _ = _get_states(t0_jd, use_horizons)
-    moon_pos_geo = states['moon'][0] - states['earth'][0]
-    moon_dist_km = np.linalg.norm(moon_pos_geo)
+    # Moon encounter time
     t_transfer_s = moon_dist_km / max(v_excess_needed * 0.5 + 0.5, 0.5)
     result.t_moon_jd = t0_jd + t_transfer_s / 86400.0
 
