@@ -1,0 +1,37 @@
+{
+  "venus_source": "analytical circular orbit",
+  "venus_position_km": [
+    108191436.87796733,
+    -1945474.4298527562
+  ],
+  "venus_velocity_km_s": [
+    0.6296413980409684,
+    35.01552450476584
+  ],
+  "delta_v": {
+    "launch": 16.9264479334312,
+    "moon": 0.0,
+    "venus": 7.996074201308215,
+    "reentry": 16.84759995760646,
+    "total": 41.77012209234587
+  },
+  "moon_only_delta_v": 66.33949026977643,
+  "saving_pct": 37.03581091370566,
+  "total_time_days": 204.24069701769798,
+  "flight_phases_days": {
+    "moon_transit": 0.8808925291523337,
+    "earth_to_venus": 146.07311810987628,
+    "venus_to_earth": 57.28668637866938
+  },
+  "velocity_residuals": {
+    "moon_assist_delta_v": 0.013611193221165269,
+    "moon_residual": 0.0,
+    "venus_rel_speed": 2.706604369273677,
+    "venus_assist_delta_v": 3.9745291537651184,
+    "venus_residual": 7.996074201308215,
+    "reentry_v_inf": 12.603540150748962
+  },
+  "venus_deflection_deg": 94.48403813842711,
+  "venus_eccentricity": 1.3619748476166937,
+  "venus_periapsis_km": 16051.8
+}

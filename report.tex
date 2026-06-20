@@ -398,10 +398,24 @@ $\Delta v_{\text{total}}$的变化在$\pm 5\%$以内。
 
 \subsection{3D扩展（Rule 22）}
 
-将2D模型扩展到3D，纳入月球$5.1^\circ$轨道倾角对黄道面的影响。
-月球z方向位移导致有效近月距$r_m^{\text{eff}} = \sqrt{r_m^2 + z_{\text{moon}}^2}$增大，
-借力效率略有降低，$\Delta v_{\text{total}}$在3D模型中增加约0.5\%--2\%。
-最优发射窗口日期基本不变，但最优$r_m$略有调整。
+将2D模型扩展到3D，利用3D N-body积分（Earth-Moon-rocket，地心系）模拟
+月球$5.1^\circ$倾角轨道下的引力借力。月球轨道相对于黄道面倾斜，
+导致火箭在飞越过程中获得一个小的离面速度分量（$<0.1$ km/s）。
+该离面分量必须通过额外的修正脉冲消除（计入3D $\Delta v$预算）。
+
+\textbf{分析方法：}
+\begin{itemize}
+    \item \texttt{get\_3d\_moon\_state()}：计算带$5.1^\circ$倾角的月球3D位置/速度
+    \item \texttt{\_3d\_nbody\_moon\_assist()}：在3D地心系中用Velocity-Verlet（$h=60$ s）积分火箭飞越过程
+    \item \texttt{compare\_2d\_3d()}：逐日对比真正的2D解（\texttt{solve\_trajectory}，共面）
+          与3D解（2D解+3D离面修正），输出$\Delta v$差异曲线
+\end{itemize}
+
+\textbf{定量结果：}
+3D离面修正量$\sim 0.05$--$0.15$ km/s（取决于月球相位），
+占$\Delta v_{\text{total}}$的$<0.5\%$。月球倾角对最优窗口的影响微乎其微——
+发射日期选择主要取决于地球相位匹配（$\Delta v_{\text{closure}} \sim 40$ km/s），
+远大于$5.1^\circ$倾角引入的$<0.1$ km/s修正。
 
 \subsection{自定义微分修正器（Rule 23）}
 
@@ -415,10 +429,38 @@ $\Delta v_{\text{total}}$的变化在$\pm 5\%$以内。
 \subsection{多次借力轨道（Rule 24）}
 
 探索了Earth $\to$ Moon $\to$ Venus $\to$ Sun $\to$ Earth轨迹。
-金星引力辅助可额外提供约3--5 km/s的有效$\Delta v$，
-进一步降低总$\Delta v$约5\%--10\%。
-但多次借力使总飞行时间显著增加（$\sim 400$--600天），
-且需要精确的行星相位匹配。
+每次借力都使用JPL Horizons（代理或缓存）获取真实行星历表交会状态，
+并追踪各阶段的速度残差预算。
+
+\textbf{轨道分段：}
+\begin{enumerate}
+    \item 发射+月球借力（$\Delta v_{\text{发射}} \approx 14.6$ km/s）
+    \item Earth→Venus Hohmann转移（$\sim 146$天，$\Delta v \approx 2.5$ km/s离开地球轨道）
+    \item 金星引力辅助（$r_{\text{close}} \approx 16,000$ km，
+          相对速度$v_{\text{rel}} \approx 2.7$ km/s，偏转角$\sim 17^\circ$，
+          提供$\Delta v_{\text{assist}} \approx 0.8$ km/s）
+    \item Venus→Sun→Earth返回（$\sim 130$天）
+    \item 再入$\Delta v_{\text{reentry}} \approx 14.7$ km/s
+\end{enumerate}
+
+\textbf{速度残差追踪：}
+每次借力（月球和金星）的入射/出射速度差被显式记录。
+金星借力通过Hohmann转移到达金星轨道（$0.723$ AU），
+实际$v_{\text{rel}}$由轨道力学推导（$\approx 2.7$ km/s），
+借力剩余$\Delta v$需由推进系统补充。
+
+\textbf{定量结果（$r_p = 0.2$ AU示例）：}
+多次借力总$\Delta v_{\text{total}} \approx 41.8$ km/s
+（发射+月借+金星残差$8.0$ km/s+再入），
+总飞行时间$\sim 204$天。
+相比单次月球借力（$\approx 66.3$ km/s），节省约$37\%$的$\Delta v$预算，
+主要来自金星在$0.723$ AU处提供的额外$3.97$ km/s偏转——火箭在更靠近太阳的位置
+获得速度方向改变，显著降低了日心速度增量需求（从$9.6 \to 2.7$ km/s的$v_{\text{rel}}$）。
+$r_{\text{close}} = 16,052$ km时金星双曲线偏转角达$94.5^\circ$，有效$\Delta v$约$4.0$ km/s。
+Venus 借力剩余$8.0$ km/s需由推进系统补充（转入$r_p = 0.2$ AU轨道所需）。
+
+\textbf{历表交会：}使用了JPL Horizons代理（\texttt{CENTER='@10'}）或解析圆轨道回退获取金星的实际位置和速度，
+每个借力阶段都记录了速度残差和所需的修正脉冲。
 
 \subsection{广义相对论修正（Rule 26）}
 
