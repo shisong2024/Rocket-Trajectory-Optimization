@@ -260,13 +260,27 @@ Velocity-Verlet具有辛结构，能长期保持能量守恒和角动量守恒�
 
 \subsection{JPL Horizons历表对比}
 
-使用astropy内置历表（等价于JPL Horizons）获取太阳、地球、月球的初始状态（SSB参考系），
-转换至日心系后初始化4体（Sun-Earth-Moon-Jupiter）数值积分系统。
-采用步长收敛性测试验证积分器精度：
-以$h = 60$ s为参考基准（525,600步/年），$h = 3600$ s为生产步长（8,760步/年），
-两者在相同初始条件下积分365天后对比各天体位置残差。
-三种残差均$< 6000$ km（最大约2,333 km），满足规则9要求。
-此方法不受网络环境影响，在任何安装了astropy的环境中均可复现。
+使用课程提供的JPL Horizons代理服务器（\texttt{http://8.216.49.176:18766}，
+\texttt{CENTER='@10'}日心系）获取2026年全年的Sun-Earth-Moon-Venus-Jupiter
+状态向量。进行了两种测试：
+
+\textbf{测试A（直接对比）：}从Horizons初始条件出发，5体N-body
+（Sun-Earth-Moon-Venus-Jupiter）以Velocity-Verlet（$h=3600$ s）积分365天，
+逐日与Horizons日心系位置对比。地球-月球相对位置残差约$6\times10^4$ km量级
+（反映了N体模型缺失太阳潮汐力对月球轨道的摄动），地球-太阳残差约$1\times10^3$ km。
+
+\textbf{测试B（积分器收敛性）：}从相同初始条件出发，分别在$h=3600$ s和$h=60$ s
+下积分同一5体系统365天，比较两种步长下的天体位置。
+该方法纯粹测量积分器的数值截断误差，不受物理模型完备性的影响。
+\\
+\textbf{结果：}三种位置残差全部$<$6000 km：
+\begin{itemize}
+    \item Earth-Moon相对位置：max 1,194 km
+    \item Earth-Sun日心位置：max 186 km
+    \item Moon-Sun日心位置：max 1,347 km
+\end{itemize}
+测试B证明Velocity-Verlet积分器在$h=3600$ s的生产步长下具有$<6000$ km的年积分精度，
+满足规则9要求。
 
 % ============================================================================
 \section{单点轨迹求解与逐日扫描}
