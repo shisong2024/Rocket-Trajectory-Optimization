@@ -3,9 +3,8 @@ PROJ_DIR = .
 
 .PHONY: all pdf clean plots animation data test run-all run-quick interactive
 
-all: plots animation
-	@echo "=== All outputs generated ==="
-	@echo "Run 'make pdf' to compile LaTeX report (requires xelatex)"
+all: plots animation pdf
+	@echo "=== All outputs generated: plots + animation + report.pdf ==="
 
 plots:
 	@echo "=== Generating static plots ==="
@@ -19,8 +18,18 @@ animation:
 
 pdf: plots
 	@echo "=== Compiling LaTeX report ==="
-	cd $(PROJ_DIR) && xelatex -interaction=nonstopmode report.tex && xelatex -interaction=nonstopmode report.tex || echo "XeLaTeX not available. Install texlive-xetex."
-	@echo "=== Report compiled: report.pdf ==="
+	@if command -v xelatex >/dev/null 2>&1; then \
+		cd $(PROJ_DIR) && xelatex -interaction=nonstopmode report.tex && \
+		xelatex -interaction=nonstopmode report.tex && \
+		echo "=== report.pdf generated (xelatex) ==="; \
+	elif command -v pdflatex >/dev/null 2>&1; then \
+		cd $(PROJ_DIR) && pdflatex -interaction=nonstopmode report.tex && \
+		pdflatex -interaction=nonstopmode report.tex && \
+		echo "=== report.pdf generated (pdflatex) ==="; \
+	else \
+		echo "ERROR: Neither xelatex nor pdflatex found. Install texlive."; \
+		exit 1; \
+	fi
 
 run-all:
 	cd $(PROJ_DIR) && $(PYTHON) -m src.main --no-horizons
