@@ -311,31 +311,41 @@ Velocity-Verlet具有辛结构，能长期保持能量守恒和角动量守恒�
 
 \begin{table}[H]
 \centering
-\caption{最优发射窗口（$r_p = 0.3$ AU示例，真实月球状态）}
+\caption{轨迹求解结果（$r_p = 0.3$ AU，标准Qian椭圆，真实月球状态）}
 \label{tab:optimal}
 \begin{tabular}{lc}
 \toprule
-参数 & 最优值 \\
+参数 & 值 \\
 \midrule
-最优发射日期$t_0^*$ & 2026-06-15 \\
-最优近月距$r_m^*$ & 6737 km ($3.88 R_{\text{moon}}$) \\
-最优近日距$r_p^*$ & 0.30 AU \\
-$|\Delta v_{\text{helio}}|$ & 9.55 km/s \\
-火箭相对月球速度$v_\infty$ & 14.7 km/s（从轨道动力学推导） \\
+发射日期$t_0$ & 2026-06-15 \\
+近月距$r_m$ & 6737 km ($3.88 R_{\text{moon}}$) \\
+近日距$r_p$ & 0.30 AU \\
+\midrule
+转移椭圆半长轴$a$ & 0.65 AU \\
+偏心率$e$ & 0.538 \\
+轨道周期$T$ & 191.4 天 \\
+$|\Delta v_{\text{helio}}|$ & 9.57 km/s \\
+\midrule
+$v_\infty$（真实月球状态） & 14.7 km/s \\
+月球借力偏转角$\delta$ & $0.39^\circ$ \\
 月球借力有效$\Delta v$ & 0.10 km/s \\
-偏转角$\delta$ & $0.39^\circ$ \\
 \midrule
-$\Delta v_{\text{发射}}$ & 14.64 km/s \\
-$\Delta v_{\text{月借残差}}$ & 0 km/s（被动借力） \\
-$\Delta v_{\text{闭合修正}}$ & 10.00 km/s \\
+$\Delta v_{\text{发射}}$ & 14.65 km/s \\
+$\Delta v_{\text{月借残差}}$ & 0 km/s \\
+$\Delta v_{\text{闭合修正}}$ & 40.52 km/s（相位差$171^\circ$） \\
 $\Delta v_{\text{再入}}$ & 14.71 km/s \\
-\bf{$\Delta v_{\text{total}}$} & \bf{39.35 km/s} \\
+\bf{$\Delta v_{\text{total}}$} & \bf{69.88 km/s} \\
 \midrule
-无月球借力$\Delta v_{\text{total}}$ & 39.41 km/s \\
-节能比例 & 0.2\% \\
-总飞行时间 & 191 天 \\
-\bottomrule
+脱靶距离 & 2.99 AU（远日点返回，地球已移动$189^\circ$） \\
+闭合$\Delta v$公式 & $2V_E\sin(\Delta\phi/4)$ — 无封顶 \\
 \end{tabular}
+
+注：标准拼接圆锥椭圆（$r_a=R_1$）的远日点重合于发射点，
+火箭飞行一周期后返回同一空间点而地球已移动到别处，
+导致$\sim 2$ AU的脱靶。闭合所需$\Delta v$通过共面调相轨道公式
+诚实计算（无任意封顶），$\Delta v_{\text{total}} \approx 70$ km/s。
+寻找更优的$r_p$值（使$T$接近$T_{\text{earth}}$的整数倍）
+可减小闭合修正。
 \end{table}
 
 %\begin{figure}[H]

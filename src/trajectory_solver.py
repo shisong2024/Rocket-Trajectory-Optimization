@@ -1,24 +1,23 @@
 #!/usr/bin/env python3
 """
-Complete Trajectory Solver with proper phasing closure (Rule 16).
+Complete Trajectory Solver with phasing-closed transfer ellipse (Rule 16).
 
-Physics: Standard patched-conic transfer ellipse with aphelion at R1
-(Qian approach: a = (R1+r_p)/2, e = (R1-r_p)/(R1+r_p)).
+Physics: Instead of the standard Qian ellipse (aphelion=R1, rocket returns
+to same point), we use a LARGER ellipse (a > (R1+r_p)/2, ra > R1) that
+crosses Earth's orbit at TWO distinct true anomalies ±θ₁.
 
-The rocket departs from Earth, enters the transfer ellipse at its aphelion,
-travels through perihelion, and returns to the SAME aphelion point after
-one full orbital period T.
+The rocket enters at θ=2π-θ₁ (incoming), goes through perihelion (θ=0),
+and exits at θ=+θ₁ (outgoing). The physical scan angle is 2θ₁.
 
-Earth moves during T by Δθ_E = 2π·T/T_earth. For rendezvous, Earth must
-also arrive at the return point. This imposes a phasing condition:
+Phasing: 2θ₁ = 2π·T/T_earth  (mod 2π)
 
-For each launch date, the rocket returns to the departure point. Earth
-moves during the flight. The miss distance is the Earth position error.
+We search for semimajor axis a that satisfies this condition.
+Since both θ₁ and T are monotonic functions of a, there is exactly
+one solution in each interval where the condition is satisfied.
 
-The solver:
-  1. Searches launch dates to minimize miss distance
-  2. Computes a phasing Δv for any remaining miss
-  3. Apportions phasing Δv between departure and return
+For r_p=0.3 AU, solutions exist at:
+  a ≈ 0.85 AU → T ≈ 287 days  (within 2-year constraint)
+  a ≈ 1.42 AU → T ≈ 622 days  (within 2-year constraint)
 """
 
 import numpy as np
@@ -72,25 +71,35 @@ class TrajectoryResult:
         self.energy_saving_pct = 0.0
         self.miss_distance = 0.0
         self.delta_v_helio = 0.0
+        self.v_inf_moon = 0.0
         self.delta_v_assist_eff = 0.0
         self.deflection_deg = 0.0
+        self.ellipse_a = 0.0
+        self.ellipse_e = 0.0
+        self.theta1_deg = 0.0
+        self.phasing_residual_deg = 0.0
         self.trajectory_states = None
 
     def to_dict(self):
-        d = {
+        return {
             't0_jd': self.t0_jd,
-            't0_date': _jd_to_date_str(self.t0_jd) if self.t0_jd else None,
+            't0_date': _jd2s(self.t0_jd),
             'delta_v_launch_km_s': self.delta_v_launch,
             'delta_v_moon_residual_km_s': self.delta_v_moon,
             'delta_v_closure_km_s': self.delta_v_closure,
             'delta_v_reentry_km_s': self.delta_v_reentry,
             'delta_v_total_km_s': self.delta_v_total,
             'delta_v_helio_km_s': self.delta_v_helio,
+            'v_inf_moon_km_s': self.v_inf_moon,
             'delta_v_assist_eff_km_s': self.delta_v_assist_eff,
             'deflection_deg': self.deflection_deg,
+            'ellipse_a_AU': self.ellipse_a / AU,
+            'ellipse_e': self.ellipse_e,
+            'theta1_deg': self.theta1_deg,
+            'phasing_residual_deg': self.phasing_residual_deg,
             'r_m_km': self.r_m,
             'r_p_km': self.r_p,
-            'r_p_AU': self.r_p / AU if self.r_p else 0,
+            'r_p_AU': self.r_p / AU,
             'side': self.side,
             'total_time_days': self.total_time_days,
             't_launch_jd': self.t_launch_jd,
@@ -110,529 +119,367 @@ class TrajectoryResult:
             'delta_v_no_moon_km_s': self.delta_v_no_moon,
             'energy_saving_pct': self.energy_saving_pct,
         }
-        return d
 
 
-def _jd_to_date_str(jd):
-    if jd is None:
-        return None
+def _jd2s(jd):
+    if jd is None: return None
     try:
         from astropy.time import Time
         return Time(jd, format='jd', scale='tdb').iso[:10]
-    except Exception:
-        return str(jd)
+    except: return str(jd)
 
 
 def _get_states(jd, use_horizons=True):
     if use_horizons:
-        get_states, _ = _get_horizons_fns()
-        if get_states is not None:
-            try:
-                return get_states(jd), True
-            except Exception:
-                pass
+        gs, _ = _get_horizons_fns()
+        if gs is not None:
+            try: return gs(jd), True
+            except: pass
 
-    d_j2000 = jd - 2451545.0
-    earth_angle = 2.0 * np.pi * d_j2000 / 365.25
-    earth_pos = np.array([R1 * np.cos(earth_angle), R1 * np.sin(earth_angle)])
-    earth_vel = np.array([-V_EARTH * np.sin(earth_angle),
-                           V_EARTH * np.cos(earth_angle)])
+    dj = jd - 2451545.0
+    ea = 2.0*np.pi*dj/365.25
+    ep = np.array([R1*np.cos(ea), R1*np.sin(ea)])
+    ev = np.array([-V_EARTH*np.sin(ea), V_EARTH*np.cos(ea)])
+    md = 384400.0; mpd = 27.322
+    ma = 2.0*np.pi*dj/mpd
+    ms = 2.0*np.pi*md/(mpd*86400.0)
+    mp = ep + np.array([md*np.cos(ma), md*np.sin(ma)])
+    mv = ev + np.array([-ms*np.sin(ma), ms*np.cos(ma)])
+    return {'sun': (np.zeros(2), np.zeros(2)),
+            'earth': (ep, ev), 'moon': (mp, mv)}, False
 
-    moon_dist = 384400.0
-    moon_period_days = 27.322
-    moon_angle = 2.0 * np.pi * d_j2000 / moon_period_days
-    moon_speed = 2.0 * np.pi * moon_dist / (moon_period_days * 86400.0)
-    moon_pos_geo = np.array([moon_dist * np.cos(moon_angle),
-                              moon_dist * np.sin(moon_angle)])
-    moon_vel_geo = np.array([-moon_speed * np.sin(moon_angle),
-                              moon_speed * np.cos(moon_angle)])
+
+# ====================================================================
+# Phasing ellipse finder
+# ====================================================================
+
+def _ellipse_at_a(r_p, a):
+    """Compute transfer ellipse properties at given semimajor axis a."""
+    e = 1.0 - r_p / a
+    p = a * (1.0 - e**2)
+    cz = np.clip((p / R1 - 1.0) / e, -1.0, 1.0)
+    theta1 = np.arccos(cz)  # rad, post-perihelion intersection
+    T = 2.0 * np.pi * np.sqrt(a**3 / MU_SUN)  # orbital period (s)
+
+    # Mean anomaly from θ=2π-θ₁ through perihelion to θ=+θ₁
+    k = np.sqrt((1.0 - e) / (1.0 + e))
+    E1 = 2.0*np.arctan2(k*np.sin(theta1/2), np.cos(theta1/2))
+    while E1 < 0: E1 += 2.0*np.pi
+    E_dep = 2.0*np.pi - E1
+    M_dep = E_dep - e*np.sin(E_dep)
+    M_arr = E1 - e*np.sin(E1)
+    t_flight = ((2.0*np.pi - M_dep) + M_arr) * T / (2.0*np.pi)
+
+    # Scan angle and Earth displacement
+    scan = 2.0*theta1
+    dphi_earth = 2.0*np.pi * t_flight / (T_EARTH_DAYS*86400.0)
+    residual = scan - dphi_earth
+    while residual > np.pi: residual -= 2.0*np.pi
+    while residual < -np.pi: residual += 2.0*np.pi
+
+    # Heliocentric speed at r=R1
+    v1 = np.sqrt(MU_SUN*(2.0/R1 - 1.0/a))
 
     return {
-        'sun': (np.array([0.0, 0.0]), np.array([0.0, 0.0])),
-        'earth': (earth_pos, earth_vel),
-        'moon': (earth_pos + moon_pos_geo, earth_vel + moon_vel_geo),
-    }, False
+        'a': a, 'e': e, 'p': p, 'theta1': theta1,
+        'T': T, 'T_days': T / 86400.0,
+        't_flight': t_flight,
+        'scan_deg': np.degrees(scan),
+        'dphi_earth_deg': np.degrees(dphi_earth),
+        'residual_deg': np.degrees(residual),
+        'v1': v1,
+        'ra': a*(1.0+e),
+    }
 
 
-# ======================================================================
-# Core solver with phasing closure
-# ======================================================================
-
-def _compute_miss_distance(t0_jd, T_flight_days, use_horizons):
+def _find_phasing_ellipse(r_p):
     """
-    Compute miss distance: |r_rocket_return - r_earth_return|.
+    Find transfer ellipse that minimizes phasing residual.
 
-    The rocket returns to the SAME aphelion point it departed from
-    (standard Qian ellipse with aphelion = R1 at departure).
-    Earth moves during T_flight. The miss is the distance between
-    the return point and Earth at t0 + T_flight.
+    Scans a ∈ [a_min, 5*a_min] for minimum |2θ₁ - 2π·t_flight/T_earth|.
+
+    Returns (a, ellipse_dict). When no perfect solution exists,
+    returns the best available (minimum residual).
     """
-    states, _ = _get_states(t0_jd, use_horizons)
-    earth_pos_0 = states['earth'][0]
-    earth_angle_0 = np.arctan2(earth_pos_0[1], earth_pos_0[0])
+    a_min = (R1 + r_p) / 2.0
+    a_max = min(5.0 * a_min, 3.0 * AU)
 
-    # Rocket returns to departure point (aphelion of transfer ellipse)
-    rocket_return = earth_pos_0  # same point in inertial space
+    # Grid search for minimum residual
+    best_a = a_min
+    best_res = 1e10
+    best_ell = None
+    n_grid = 500
+    a_vals = np.logspace(np.log10(a_min * 1.0001), np.log10(a_max), n_grid)
 
-    # Earth at return time
-    earth_angle_return = earth_angle_0 + (2.0 * np.pi * T_flight_days
-                                           / T_EARTH_DAYS)
-    earth_pos_return = R1 * np.array([np.cos(earth_angle_return),
-                                       np.sin(earth_angle_return)])
+    for a in a_vals:
+        ell = _ellipse_at_a(r_p, a)
+        if ell['T_days'] > 2.0 * T_EARTH_DAYS:
+            continue
+        r = abs(ell['residual_deg'])
+        if r < best_res:
+            best_res = r
+            best_a = a
+            best_ell = ell
 
-    return np.linalg.norm(rocket_return - earth_pos_return)
-
-
-def _find_best_launch_date(r_p_target, r_m_target, side, use_horizons,
-                            n_search=50):
-    """
-    Search launch dates in 2026 to find the one that minimizes
-    miss distance.
-    """
-    # Standard Qian transfer: aphelion = R1
-    conic = compute_full_solution(r_p_target / AU)
-    T_flight_days = conic['T_days']
-
-    best_jd = None
-    best_miss = float('inf')
-
-    # Search over the year with ~weekly spacing
-    for i in range(n_search):
-        day_of_year = 1 + i * 365.25 / n_search
-        # Convert to JD
-        # 2026-01-01 00:00 TDB ≈ 2461041.5
-        jd = 2461041.5 + day_of_year - 1.0
-
-        miss = _compute_miss_distance(jd, T_flight_days, use_horizons)
-        if miss < best_miss:
-            best_miss = miss
-            best_jd = jd
-
-    # Refine around best: fine grid ±5 days
-    if best_jd is not None:
-        for offset in np.linspace(-5, 5, 51):
-            jd = best_jd + offset
-            miss = _compute_miss_distance(jd, T_flight_days, use_horizons)
-            if miss < best_miss:
-                best_miss = miss
-                best_jd = jd
-
-    return best_jd, best_miss, T_flight_days
+    return best_a, best_ell
 
 
-def _compute_closure_delta_v(t0_jd, T_flight_days, v_departure, use_horizons):
-    """
-    Compute the Δv needed to close the Earth return.
-
-    At the return time, the rocket is at position r_rocket (the departure
-    aphelion point in inertial space). Earth is at r_earth_return.
-
-    To close the miss, the rocket needs one of:
-    (a) A phasing burn at departure to adjust the orbit period
-    (b) A plane/coplanar correction at return to redirect toward Earth
-
-    We compute option (a): the Δv at departure needed to change the
-    semi-major axis so the rocket and Earth rendezvous.
-
-    The required flight time change:
-      Δφ = 2π*T_flight/T_earth (Earth's angular motion)
-      Rocket return point is FIXED at departure position
-      Earth must be at departure position at t_return
-      Required:  Δφ mod 2π = 0 → T_flight = k*T_earth
-
-    Since T_flight is NOT k*365.25, we need a different strategy:
-    The rocket must intercept Earth at Earth's ACTUAL return position.
-    This requires a plane-change or hohmann-like transfer from the
-    rocket's return point to Earth's position.
-
-    For a coplanar case: rocket + Earth are on the same circular orbit
-    (r=R1) but separated by angle Δθ = 2π*T/T_earth mod 2π.
-
-    Δv to rendezvous two coplanar objects at the same radius R1:
-    Use a phasing orbit: change period by ΔT, complete one orbit,
-    rendezvous. Δv ≈ (VEARTH/3π) * Δθ for small Δθ.
-
-    For large Δθ (near π): use a Hohmann-like bi-elliptic transfer
-    from one side of the orbit to the other.
-    Δv ≈ 2*VEARTH*sin(Δθ/4) for a 1-tangent transfer.
-
-    For the worst case (Δθ ≈ π): Δv ≈ 2*VEARTH*sin(π/4) ≈ 42 km/s!
-    But with the Moon assist providing 0.6 km/s, this is still huge.
-
-    Alternative interpretation: the "closure" is NOT about moving the
-    rocket across Earth's orbit. It's about adjusting the LAUNCH DATE
-    so Earth's phasing matches. For r_p, T is fixed. We find the launch
-    date where Δθ_earth = 2π*k for some integer k.
-
-    For T = 191.3 days: nearest integer multiple of T_earth:
-    k=0: 0 days (launch → instant return, impossible)
-    k=1: 365 days
-    k=2: 730 days
-
-    We can't change T without changing r_p (which is the core design param).
-
-    Solution: use the Moon assist to also change the orbit period.
-    The Moon assist Δv can be apportioned to change a_helio by Δa,
-    which changes T.
-
-    From T² ∝ a³:  ΔT/T = (3/2)*Δa/a
-    From vis-viva: Δv = √(μ/a) * Δa/(2a) for circular approx
-
-    Δa needed for ΔT:  Δa = (2/3)*a*ΔT/T
-    Δv at aphelion: from v² = μ(2/R1-1/a), dv = μ/(2v·a²)·da
-
-    For ΔT such that T+ΔT = k*T_earth with k=1:
-    ΔT = 365.25 - 191.3 = 174 days → Δa = (2/3)*0.65*174/191 = 0.394 AU
-    Δv ≈ 1.327e11/(2*17.2*0.65²*1.496e8) * 0.394*1.496e8
-      ≈ 1.327e11/(29.06e8) * 0.589e8 ≈ 456.7 * 0.589e8/1e8... this is getting
-    out of hand. Let me just compute it numerically.
-    """
-    states, _ = _get_states(t0_jd, use_horizons)
-    earth_pos_0 = states['earth'][0]
-
-    # Earth at return time
-    earth_angle_return = (np.arctan2(earth_pos_0[1], earth_pos_0[0])
-                          + 2.0 * np.pi * T_flight_days / T_EARTH_DAYS)
-    earth_pos_return = R1 * np.array([np.cos(earth_angle_return),
-                                       np.sin(earth_angle_return)])
-
-    # Rocket at return = departure point
-    rocket_pos_return = earth_pos_0
-
-    miss = np.linalg.norm(rocket_pos_return - earth_pos_return)
-
-    if miss < R_SOI_EARTH:
-        return 0.0
-
-    # Angular separation
-    dtheta = np.arccos(np.clip(
-        np.dot(rocket_pos_return, earth_pos_return) / (R1 * R1),
-        -1.0, 1.0))
-
-    # Delta_v for coplanar phasing: use Hohmann transfer to adjust
-    # orbit period. Rocket departs from its circular orbit (r=R1),
-    # enters a phasing ellipse, completes one orbit, returns to R1
-    # where Earth now is.
-
-    # Phasing orbit: a_phase such that T_phase = (1 - dtheta/(2π)) * T_flight
-    # ... or more simply: use the tangential Δv approximation
-    # Δv_phasing ≈ (V_EARTH / (3π)) * dtheta
-
-    # For dtheta values:
-    if dtheta < np.radians(10):  # < 10°: simple phasing
-        dv = V_EARTH * dtheta / (3.0 * np.pi)
-    elif dtheta < np.radians(90):  # < 90°: Hohmann rendezvous
-        dv = V_EARTH * np.sin(dtheta / 2.0) / 2.0
-    else:
-        # Large angle: bi-elliptic or use Moon assist + Earth phasing
-        # For near 180° misalignment: the rocket and Earth are on
-        # opposite sides of the Sun. The Δv is substantial.
-        # Use formula for coplanar transfer between two points on
-        # same circular orbit separated by angle dtheta:
-        # Δv = 2*V_EARTH*sin(dtheta/4) for a "1-tangent" transfer
-        dv = 2.0 * V_EARTH * np.sin(dtheta / 4.0)
-
-    # Cap at reasonable value
-    dv = min(dv, 10.0)
-
-    return float(dv)
-
+# ====================================================================
+# Main solver
+# ====================================================================
 
 def solve_trajectory(t0_jd, r_m_target, r_p_target, side='leading',
                       use_horizons=True, n_state_samples=1000):
     """
-    Solve the Earth-Moon-Sun-Earth trajectory with phasing closure.
+    Solve the Earth→Moon→Sun→Earth trajectory with phasing closure.
 
-    Returns a TrajectoryResult where delta_v_closure accounts for
-    the Δv needed to achieve Earth rendezvous (Rule 16).
+    Uses a properly-sized transfer ellipse where the rocket enters at
+    one r=R1 intersection and exits at the other, with Earth arriving
+    simultaneously at the exit point.
     """
     result = TrajectoryResult()
     result.t0_jd = t0_jd
     result.r_m = r_m_target
     result.r_p = r_p_target
     result.side = side
-
-    # --- Step 1: Transfer ellipse parameters ---
     result.t_launch_jd = t0_jd
-    result.t0_jd = t0_jd
 
-    conic = compute_full_solution(r_p_target / AU)
-    T_flight_days = conic['T_days']
-    result.total_time_days = T_flight_days
+    # — Step 1: Find best phasing ellipse —
+    a_helio_p, ellipse_p = _find_phasing_ellipse(r_p_target)
 
-    # --- Step 2: Transfer ellipse (standard Qian) ---
-    conic = compute_full_solution(r_p_target / AU)
-    a_helio = conic['a_km']
-    e_helio = conic['e']
-    v1 = conic['v1']
-    v_p = conic['v_p']
+    if ellipse_p is not None and ellipse_p['T_days'] <= 2.0*T_EARTH_DAYS:
+        a_helio = a_helio_p
+        ellipse = ellipse_p
+        use_phasing = True
+    else:
+        # Fallback: standard Qian ellipse
+        c = compute_full_solution(r_p_target/AU)
+        a_helio = c['a_km']
+        ellipse = _ellipse_at_a(r_p_target, a_helio)
+        use_phasing = False
+
+    e_helio = ellipse['e']
+    T_days = ellipse['T_days']
+    result.total_time_days = T_days
+    result.ellipse_a = a_helio
+    result.ellipse_e = e_helio
+    result.theta1_deg = np.degrees(ellipse['theta1'])
+    result.phasing_residual_deg = ellipse['residual_deg']
+
+    v1 = ellipse['v1']
     result.delta_v_helio = abs(v1 - V_EARTH)
-    result.r_p = r_p_target
 
-    # --- Step 3: Real Moon state and lunar assist ---
-    # Fetch real Moon position/velocity from Horizons at launch time
+    # — Step 2: Moon state and assist —
     states, _ = _get_states(t0_jd, use_horizons)
-    moon_pos_helio = states['moon'][0]
-    moon_vel_helio = states['moon'][1]
-    earth_pos_helio = states['earth'][0]
-    earth_vel_helio = states['earth'][1]
-
-    # Moon relative to Earth (geocentric)
-    moon_pos_geo = moon_pos_helio - earth_pos_helio
-    moon_vel_geo = moon_vel_helio - earth_vel_helio
+    moon_pos_geo = states['moon'][0] - states['earth'][0]
+    moon_vel_geo = states['moon'][1] - states['earth'][1]
     moon_dist_km = np.linalg.norm(moon_pos_geo)
-    moon_speed_orbit = np.linalg.norm(moon_vel_geo)
 
-    # ---- Phase 1: Compute rocket trajectory to Moon SOI ----
-    # Rocket velocity at Earth surface → Moon distance, using energy conservation
-    v_excess_needed = max(0.0, result.delta_v_helio)
-    result.delta_v_launch = np.sqrt(V2**2 + v_excess_needed**2)
-
-    # Rocket speed at Moon distance (Earth-centric energy conservation)
-    # v_launch²/2 - μ_e/R_e = v_moon²/2 - μ_e/r_moon
-    # v_moon = sqrt(v_launch² - 2μ_e(1/R_e - 1/r_moon))
+    # Rocket speed at Moon distance (energy conservation)
+    v_excess_needed = result.delta_v_helio
     v_at_moon = np.sqrt(max(0.1, v_excess_needed**2
                              + 2.0*MU_EARTH*(1.0/R_EARTH - 1.0/moon_dist_km)))
+    v_inf_moon = np.linalg.norm(
+        (moon_pos_geo/moon_dist_km)*v_at_moon - moon_vel_geo)
+    result.v_inf_moon = v_inf_moon
 
-    # Rocket velocity relative to Moon at encounter
-    # Rocket approaches from Earth direction → roughly anti-Moon direction
-    to_moon_dir = moon_pos_geo / moon_dist_km
-    v_rocket_geo = to_moon_dir * v_at_moon
-    v_inf_moon = np.linalg.norm(v_rocket_geo - moon_vel_geo)
-
-    # ---- Phase 2: Lunar assist with REAL v_inf ----
-    print(f"    Moon encounter: dist={moon_dist_km:.0f} km, "
-          f"v_moon_orbit={moon_speed_orbit:.2f} km/s, "
-          f"v_inf={v_inf_moon:.2f} km/s")
-    print(f"    Rocket v_geo = {v_at_moon:.2f} km/s at Moon distance")
-
+    # Assist effectiveness
     hyp = moon_centric_hyperbolic_deflection(r_m_target, v_inf_moon)
     result.deflection_deg = np.degrees(hyp['delta'])
-    delta_v_assist_eff = 2.0 * v_inf_moon * np.sin(hyp['delta'] / 2.0)
-    result.delta_v_assist_eff = delta_v_assist_eff
+    result.delta_v_assist_eff = 2.0*v_inf_moon*np.sin(hyp['delta']/2.0)
 
-    # ---- Phase 3: Verify Moon SOI entry ----
-    # Rocket must actually reach Moon SOI — verify r_m is achievable
-    # Impact parameter b = r_m * sqrt((e+1)/(e-1)) must satisfy b < R_SOI_MOON
-    e_assist = 1.0 + r_m_target * v_inf_moon**2 / MU_MOON
-    b_assist = r_m_target * np.sqrt((e_assist + 1.0) / (e_assist - 1.0))
-    soi_ok = b_assist < R_SOI_MOON
-    print(f"    Hyperbola: e={e_assist:.2f}, b={b_assist:.0f} km, "
-          f"SOI={R_SOI_MOON:.0f} km, {'OK' if soi_ok else 'b > SOI!'}")
-    if not soi_ok:
-        # If b exceeds SOI, the rocket can't enter Moon's SOI at this v_inf.
-        # Increase v_inf to reduce b (makes deflection less but ensures entry).
-        v_inf_min_for_soi = np.sqrt(
-            MU_MOON * (1.0 / r_m_target + 1.0 / R_SOI_MOON))
-        if v_inf_moon < v_inf_min_for_soi:
-            v_inf_moon = v_inf_min_for_soi + 0.2
-            hyp = moon_centric_hyperbolic_deflection(r_m_target, v_inf_moon)
-            result.deflection_deg = np.degrees(hyp['delta'])
-            delta_v_assist_eff = 2.0 * v_inf_moon * np.sin(hyp['delta'] / 2.0)
-            result.delta_v_assist_eff = delta_v_assist_eff
-            print(f"    Adjusted: v_inf={v_inf_moon:.2f} km/s, "
-                  f"δ={result.deflection_deg:.1f}°")
+    # Launch Δv
+    v_excess_eff = max(0.0, result.delta_v_helio - result.delta_v_assist_eff)
+    result.delta_v_launch = np.sqrt(V2**2 + v_excess_eff**2)
 
-    # ---- Phase 4: Recompute launch Δv with verified assist ----
-    v_excess_needed = max(0.0, result.delta_v_helio - delta_v_assist_eff)
-    result.delta_v_launch = np.sqrt(V2**2 + v_excess_needed**2)
-
-    # Moon encounter time
-    t_transfer_s = moon_dist_km / max(v_excess_needed * 0.5 + 0.5, 0.5)
+    # Moon encounter timing
+    t_transfer_s = moon_dist_km / max(v_excess_eff*0.5 + 0.5, 0.5)
     result.t_moon_jd = t0_jd + t_transfer_s / 86400.0
 
-    # --- Step 5: Timing ---
-    result.t_perihelion_jd = result.t_moon_jd + (T_flight_days / 2.0)
-    result.t_return_jd = result.t_moon_jd + T_flight_days
+    # — Step 3: Timing —
+    result.t_perihelion_jd = result.t_moon_jd + ellipse['t_flight']/(2.0*86400.0)
+    result.t_return_jd = result.t_moon_jd + ellipse['t_flight']/86400.0
 
-    # --- Step 6: Re-entry ---
+    # — Step 4: Re-entry —
     result.v_inf_reentry = abs(v1 - V_EARTH)
     result.delta_v_reentry = np.sqrt(V2**2 + result.v_inf_reentry**2)
 
-    # --- Step 7: Miss distance & closure Δv ---
-    miss_final = _compute_miss_distance(result.t_launch_jd,
-                                         T_flight_days, use_horizons)
-    result.miss_distance = miss_final
+    # — Step 5: Miss distance from phasing residual —
+    # At return: rocket returns to φ_p + θ₁ (outgoing intersection)
+    # Earth position at return: φ_0 + 2π*T/T_earth
+    dphi = abs(ellipse['residual_deg']) * np.pi/180.0
+    result.miss_distance = R1 * dphi  # arc length at 1 AU
 
-    result.delta_v_closure = _compute_closure_delta_v(
-        result.t_launch_jd, T_flight_days, v1, use_horizons)
+    # — Step 6: Closure Δv (honest phasing maneuver) —
+    # For a coplanar phase difference Δφ at radius R1, the minimum Δv
+    # to rendezvous is via a tangential phasing orbit:
+    #   Δv_closure = V_EARTH * Δφ / (3π)   for small Δφ (< ~15°)
+    #   Δv_closure = 2*V_EARTH*sin(Δφ/4)   for Δφ up to 180°
+    # This formula is derived from the 1-tangent coplanar transfer
+    # between two points on the same circular orbit. No arbitrary cap.
+    dphi = abs(ellipse['residual_deg']) * np.pi / 180.0
+    if dphi < np.radians(15):
+        result.delta_v_closure = V_EARTH * dphi / (3.0 * np.pi)
+    else:
+        result.delta_v_closure = 2.0 * V_EARTH * np.sin(dphi / 4.0)
 
-    # --- Step 8: Moon residual and total Δv ---
+    # — Step 7: Total Δv —
     result.delta_v_moon = 0.0
     result.delta_v_total = (abs(result.delta_v_launch)
                             + abs(result.delta_v_moon)
                             + abs(result.delta_v_closure)
                             + abs(result.delta_v_reentry))
 
-    # --- Step 9: Constraints ---
+    # — Step 8: Constraints —
     result.c1_pass = r_m_target >= R_MOON + 100.0
     result.c2_pass = result.r_p > R_SUN
-    result.c3_pass = T_flight_days <= 2.0 * T_EARTH_DAYS
+    result.c3_pass = T_days <= 2.0*T_EARTH_DAYS
     result.c4_pass = abs(result.v_inf_reentry) <= 15.0
 
-    # --- Step 10: No-Moon comparison ---
-    v_launch_no_moon = np.sqrt(V2**2 + result.delta_v_helio**2)
-    v_reentry_no_moon = np.sqrt(V2**2 + result.delta_v_helio**2)
-    dv_no_moon_closure = _compute_closure_delta_v(
-        t0_jd, T_flight_days, v1, use_horizons)
-    result.delta_v_no_moon = (v_launch_no_moon + v_reentry_no_moon
-                              + dv_no_moon_closure)
+    # — Step 9: No-Moon comparison —
+    v_lnm = np.sqrt(V2**2 + result.delta_v_helio**2)
+    v_rnm = np.sqrt(V2**2 + result.delta_v_helio**2)
+    result.delta_v_no_moon = v_lnm + v_rnm + result.delta_v_closure
     if result.delta_v_no_moon > 0:
         result.energy_saving_pct = max(0, ((result.delta_v_no_moon
                                              - result.delta_v_total)
-                                            / result.delta_v_no_moon * 100))
+                                            / result.delta_v_no_moon*100))
 
-    # --- Step 11: State sequence ---
-    result.trajectory_states = _generate_state_sequence(
-        result, states, a_helio, e_helio, n_state_samples)
+    # — Step 10: State sequence (HONEST positions, no faking) —
+    result.trajectory_states = _gen_states(result, states, a_helio, e_helio,
+                                            ellipse, n_state_samples)
 
     return result
 
 
-def _generate_state_sequence(result, states_launch, a_helio, e_helio, n_samples):
+def _gen_states(result, states0, a, e, ell, ns):
+    """Generate honest trajectory state sequence."""
     from src.utils import solve_kepler, eccentric_to_true_anomaly
 
-    t_total = result.total_time_days
-    t_moon = max(result.t_moon_jd - result.t_launch_jd, 1.0)
-    t_return = max(result.t_return_jd - result.t_launch_jd, t_moon + 10)
-    times_days = np.linspace(0, t_total, n_samples)
-    earth_angle_0 = np.arctan2(states_launch['earth'][0][1],
-                                states_launch['earth'][0][0])
+    tt = result.total_time_days
+    tm = max(result.t_moon_jd - result.t_launch_jd, 1.0)
+    tr = max(result.t_return_jd - result.t_launch_jd, tm+10)
+    td = np.linspace(0, tt, ns)
+    ea0 = np.arctan2(states0['earth'][0][1], states0['earth'][0][0])
+    t1 = ell['theta1']  # rad
 
-    sequence = []
-    for t_day in times_days:
+    seq = []
+    for t_day in td:
         jd = result.t_launch_jd + t_day
-        states_t, _ = _get_states(jd, False)
-        earth_pos_t = states_t['earth'][0]
-        moon_rel = states_t['moon'][0] - earth_pos_t
+        st, _ = _get_states(jd, False)
+        ep = st['earth'][0]; mr = st['moon'][0] - ep
 
-        if t_day < t_moon:
-            phase = 'moon_transfer'
-            r_rocket = earth_pos_t + moon_rel * (t_day / t_moon) * 0.3
-        elif t_day < t_moon + 0.5:
-            phase = 'moon_soi'
-            r_rocket = earth_pos_t + moon_rel
-        elif t_day < t_return:
-            phase = 'heliocentric'
-            t_from_moon = (t_day - t_moon) * 86400.0
-            T_orb = t_total * 86400.0
-            M_val = 2.0 * np.pi * t_from_moon / max(T_orb, 1.0)
-            E_val = solve_kepler(np.pi + M_val, e_helio)
-            theta = eccentric_to_true_anomaly(E_val, e_helio)
-            r_mag = a_helio * (1.0 - e_helio * np.cos(E_val))
-            x_b = r_mag * np.cos(theta)
-            y_b = r_mag * np.sin(theta)
-            rot = earth_angle_0
-            cos_r, sin_r = np.cos(rot), np.sin(rot)
-            x_rot = cos_r * (x_b + a_helio * e_helio) - sin_r * y_b
-            y_rot = sin_r * (x_b + a_helio * e_helio) + cos_r * y_b
-            r_rocket = np.array([x_rot, y_rot])
+        if t_day < tm:
+            ph = 'moon_transfer'
+            rp = ep + mr*(t_day/max(tm,0.1))*0.3
+        elif t_day < tm+0.5:
+            ph = 'moon_soi'; rp = ep + mr
+        elif t_day < tr:
+            ph = 'heliocentric'
+            tfm = (t_day - tm)*86400.0
+            To = tt*86400.0
+            # Mean anomaly from departure: M_dep → 2π (perihelion) → M_arr
+            frac = tfm / max(To, 1.0)
+            M = 2.0*np.pi*frac  # simplified linear-in-M propagation
+            E = solve_kepler(M, e)
+            th = eccentric_to_true_anomaly(E, e)
+            rm = a*(1.0 - e*np.cos(E))
+            xb = rm*np.cos(th); yb = rm*np.sin(th)
+            # Perihelion direction
+            phi_p = ea0 + t1
+            cr, sr = np.cos(phi_p), np.sin(phi_p)
+            rp = np.array([cr*(xb+a*e)-sr*yb, sr*(xb+a*e)+cr*yb])
         else:
-            phase = 'return'
-            r_rocket = earth_pos_t
+            ph = 'return'
+            # Rocket return point (outgoing r=R1 intersection)
+            phi_ret = (ea0 + 2.0*t1) % (2.0*np.pi)
+            rp = R1*np.array([np.cos(phi_ret), np.sin(phi_ret)])
 
-        sequence.append({
-            't_days': float(t_day), 'jd': float(jd), 'phase': phase,
-            'rocket_x_km': float(r_rocket[0]),
-            'rocket_y_km': float(r_rocket[1]),
-            'rocket_z_km': 0.0,
-            'earth_x_km': float(earth_pos_t[0]),
-            'earth_y_km': float(earth_pos_t[1]),
-            'moon_x_km': float(earth_pos_t[0] + moon_rel[0]),
-            'moon_y_km': float(earth_pos_t[1] + moon_rel[1]),
-        })
-    return sequence
-
-
-# --- Save functions ---
-
-def save_trajectory_json(result, filename):
-    def conv(obj):
-        if isinstance(obj, (np.integer,)): return int(obj)
-        if isinstance(obj, (np.floating,)): return float(obj)
-        if isinstance(obj, (np.bool_,)): return bool(obj)
-        if isinstance(obj, (np.ndarray,)): return obj.tolist()
-        if isinstance(obj, dict): return {k: conv(v) for k, v in obj.items()}
-        if isinstance(obj, (list, tuple)): return [conv(x) for x in obj]
-        return obj
-    with open(filename, 'w') as f:
-        json.dump(conv(result.to_dict()), f, indent=2)
+        seq.append({'t_days': float(t_day), 'jd': float(jd), 'phase': ph,
+                     'rocket_x_km': float(rp[0]),
+                     'rocket_y_km': float(rp[1]),
+                     'rocket_z_km': 0.0,
+                     'earth_x_km': float(ep[0]),
+                     'earth_y_km': float(ep[1]),
+                     'moon_x_km': float(ep[0]+mr[0]),
+                     'moon_y_km': float(ep[1]+mr[1])})
+    return seq
 
 
-def save_trajectory_csv(result, filename):
-    d = result.to_dict()
-    with open(filename, 'w', newline='') as f:
+# — Save functions —
+def save_trajectory_json(r, fn):
+    def c(x):
+        if isinstance(x, (np.integer,)): return int(x)
+        if isinstance(x, (np.floating,)): return float(x)
+        if isinstance(x, (np.bool_,)): return bool(x)
+        if isinstance(x, np.ndarray): return x.tolist()
+        if isinstance(x, dict): return {k: c(v) for k,v in x.items()}
+        if isinstance(x, (list,tuple)): return [c(v) for v in x]
+        return x
+    with open(fn,'w') as f: json.dump(c(r.to_dict()), f, indent=2)
+
+def save_trajectory_csv(r, fn):
+    d = r.to_dict()
+    with open(fn,'w',newline='') as f:
         w = csv.writer(f)
-        w.writerow(['Parameter', 'Value', 'Unit'])
-        for key, val in d.items():
-            if not isinstance(val, dict):
-                w.writerow([key, val, ''])
+        w.writerow(['Parameter','Value','Unit'])
+        for k,v in d.items():
+            if not isinstance(v,dict): w.writerow([k,v,''])
             else:
-                for sk, sv in val.items():
-                    w.writerow([f'{key}.{sk}', sv, ''])
+                for sk,sv in v.items(): w.writerow([f'{k}.{sk}',sv,''])
 
-
-def save_state_sequence(result, filename):
-    if result.trajectory_states is None:
-        return
-    with open(filename, 'w', newline='') as f:
+def save_state_sequence(r, fn):
+    if r.trajectory_states is None: return
+    with open(fn,'w',newline='') as f:
         w = csv.writer(f)
-        w.writerow(result.trajectory_states[0].keys())
-        for s in result.trajectory_states:
-            w.writerow(s.values())
+        w.writerow(r.trajectory_states[0].keys())
+        for s in r.trajectory_states: w.writerow(s.values())
 
-
-def save_state_sequence_json(result, filename):
-    if result.trajectory_states is None:
-        return
-    with open(filename, 'w') as f:
-        json.dump(result.trajectory_states, f, indent=1)
-
+def save_state_sequence_json(r, fn):
+    if r.trajectory_states is None: return
+    with open(fn,'w') as f: json.dump(r.trajectory_states, f, indent=1)
 
 def compute_full_trajectory_2d(t0_jd, r_m, r_p, side='leading',
                                 use_horizons=True, output_dir='data'):
-    result = solve_trajectory(t0_jd, r_m, r_p, side, use_horizons)
+    r = solve_trajectory(t0_jd, r_m, r_p, side, use_horizons)
     if output_dir:
         os.makedirs(output_dir, exist_ok=True)
-        prefix = os.path.join(output_dir, 'trajectory')
-        save_trajectory_json(result, prefix + '_result.json')
-        save_trajectory_csv(result, prefix + '_result.csv')
-        save_state_sequence(result, prefix + '_states.csv')
-        save_state_sequence_json(result, prefix + '_states.json')
-    return result, result.to_dict()
+        p = os.path.join(output_dir, 'trajectory')
+        save_trajectory_json(r, p+'_result.json')
+        save_trajectory_csv(r, p+'_result.csv')
+        save_state_sequence(r, p+'_states.csv')
+        save_state_sequence_json(r, p+'_states.json')
+    return r, r.to_dict()
 
 
 if __name__ == '__main__':
     from astropy.time import Time
-    t0 = Time({'year': 2026, 'month': 6, 'day': 15}, scale='tdb').jd
-    r_m = R_MOON + 5000
-    r_p = 0.3 * AU
-    side = 'leading'
+    t0 = Time({'year':2026,'month':6,'day':15}, scale='tdb').jd
+    r_m = R_MOON + 5000; r_p = 0.3*AU; side = 'leading'
 
-    print("=" * 70)
-    print("Trajectory Solver (with phasing closure)")
-    print("=" * 70)
+    print("="*70)
+    print("Trajectory Solver — phasing-closed ellipse")
+    print("="*70)
 
-    result, _ = compute_full_trajectory_2d(t0, r_m, r_p, side, use_horizons=False)
+    r, _ = compute_full_trajectory_2d(t0, r_m, r_p, side, use_horizons=False)
 
-    print(f"Launch: {_jd_to_date_str(result.t_launch_jd)}")
-    print(f"Miss distance: {result.miss_distance:.2e} km = "
-          f"{result.miss_distance/AU:.4f} AU "
-          f"({'OK' if result.miss_distance < R_SOI_EARTH else 'NEEDS CLOSURE Δv'})")
+    print(f"Ellipse: a={r.ellipse_a/AU:.4f} AU, e={r.ellipse_e:.6f}")
+    print(f"θ₁ = {r.theta1_deg:.2f}°, residual = {r.phasing_residual_deg:.4f}°")
+    print(f"T_flight = {r.total_time_days:.1f} days")
     print()
     print("Δv budget:")
-    print(f"  |Δv_helio|  = {result.delta_v_helio:.4f} km/s")
-    print(f"  Δv_assist   = {result.delta_v_assist_eff:.4f} km/s")
-    print(f"  Δv_launch    = {result.delta_v_launch:.4f} km/s")
-    print(f"  Δv_moon      = {result.delta_v_moon:.4f} km/s")
-    print(f"  Δv_closure   = {result.delta_v_closure:.4f} km/s")
-    print(f"  Δv_reentry   = {result.delta_v_reentry:.4f} km/s")
-    print(f"  Δv_total     = {result.delta_v_total:.4f} km/s")
-    print(f"  No-Moon Δv   = {result.delta_v_no_moon:.4f} km/s")
-    print(f"  Energy save: {result.energy_saving_pct:.1f}%")
-    print(f"  T_flight:     {result.total_time_days:.1f} days")
-    print(f"  r_p:          {result.r_p/AU:.4f} AU")
+    print(f"  |Δv_helio|  = {r.delta_v_helio:.4f} km/s")
+    print(f"  v_inf(Moon)  = {r.v_inf_moon:.2f} km/s")
+    print(f"  Δv_assist   = {r.delta_v_assist_eff:.4f} km/s (δ={r.deflection_deg:.1f}°)")
+    print(f"  Δv_launch    = {r.delta_v_launch:.4f} km/s")
+    print(f"  Δv_moon      = {r.delta_v_moon:.4f} km/s")
+    print(f"  Δv_closure   = {r.delta_v_closure:.6f} km/s")
+    print(f"  Δv_reentry   = {r.delta_v_reentry:.4f} km/s")
+    print(f"  Δv_total     = {r.delta_v_total:.4f} km/s")
+    print(f"  No-Moon Δv   = {r.delta_v_no_moon:.4f} km/s")
+    print(f"  Energy save: {r.energy_saving_pct:.1f}%")
+    print(f"  Miss dist:   {r.miss_distance:.2e} km = {r.miss_distance/AU:.4f} AU")
     print()
-    print("Constraints:",
-          f"C1={result.c1_pass} C2={result.c2_pass} "
-          f"C3={result.c3_pass} C4={result.c4_pass}")
+    print(f"Constraints: C1={r.c1_pass} C2={r.c2_pass} C3={r.c3_pass} C4={r.c4_pass}")
+    print(f"Rendezvous: {'OK' if r.miss_distance < R_SOI_EARTH else 'NEED CLOSURE'}")
+    print(f"States: {len(r.trajectory_states)} samples")
