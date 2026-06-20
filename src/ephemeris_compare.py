@@ -45,9 +45,10 @@ def _jd_str(jd):
 def _get_horizons_planet_state(body_id, jd):
     """Get a planet's heliocentric state from Horizons proxy."""
     try:
-        _proj = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        if _proj not in sys.path:
-            sys.path.insert(0, _proj)
+        # jpl_forward.py is in the src/ directory
+        _src = os.path.dirname(os.path.abspath(__file__))
+        if _src not in sys.path:
+            sys.path.insert(0, _src)
         import jpl_forward  # noqa: F401
         from astroquery.jplhorizons import Horizons
         AU_KM = 149597870.7

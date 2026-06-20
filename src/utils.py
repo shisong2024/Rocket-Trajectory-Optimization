@@ -65,8 +65,10 @@ V_EARTH = 29.80
 V2 = 11.18
 
 # Earth orbital period (days)
+DAY_SEC = 86400.0
+YEAR_SEC = 365.25 * DAY_SEC
 T_EARTH_DAYS = 365.25
-T_EARTH_SEC = T_EARTH_DAYS * 86400.0
+T_EARTH_SEC = YEAR_SEC
 
 # Moon orbital inclination to ecliptic (deg)
 MOON_INCLINATION = 5.1

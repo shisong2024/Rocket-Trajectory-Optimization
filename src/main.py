@@ -75,10 +75,6 @@ def step_ephemeris_compare(output_dir='data', use_horizons=True):
     print("STEP 3: JPL Horizons Comparison (Rules 8, 9)")
     print("="*60)
 
-    if not use_horizons or not check_horizons_available():
-        print("  Skipping (Horizons not available)")
-        return None
-
     from src.ephemeris_compare import run_comparison
     return run_comparison()
 
@@ -188,7 +184,7 @@ def step_visualization(output_dir='data', scan_results=None,
                         sensitivity_results=None):
     """Step 9: Generate all visualizations."""
     print("\n" + "="*60)
-    print("STEP 9: Visualization (Rule 22)")
+    print("STEP 9: Visualization & Plots")
     print("="*60)
     from src.visualization import generate_all_plots
     generate_all_plots(scan_results, sensitivity_results,

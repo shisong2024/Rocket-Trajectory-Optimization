@@ -25,16 +25,8 @@ from dataclasses import dataclass, asdict
 import pickle
 
 # Import from the src package (standard project convention)
-try:
-    from src.constants import *
-    from src.utils import AU, R1, R_SUN, R_MOON, R_SOI_MOON, V_EARTH, V2, MU_SUN, MU_EARTH, MU_MOON
-except ImportError:
-    # Fallback: add project root to path for flat imports
-    _proj_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    if _proj_root not in sys.path:
-        sys.path.insert(0, _proj_root)
-    from constants import *
-    from utils import AU, R1, R_SUN, R_MOON
+from src.utils import (AU, R1, R_SUN, R_MOON, R_SOI_MOON, R_SOI_EARTH,
+                        V_EARTH, V2, MU_SUN, MU_EARTH, MU_MOON, DAY_SEC)
 
 
 # Use the correct trajectory solver module
