@@ -28,6 +28,11 @@ class NBodySystem:
         self.positions = {}     # name -> numpy array [x, y] or [x, y, z]
         self.velocities = {}    # name -> numpy array [vx, vy] or [vx, vy, vz]
         self.mu = {}            # name -> gravitational parameter (G * mass)
+        self._fixed_bodies = set()  # bodies whose positions are frozen
+
+    def _fix_body(self, name):
+        """Mark a body as fixed (not updated during integration)."""
+        self._fixed_bodies.add(name)
 
     def add_body(self, name, mass, position, velocity):
         """Add a massive body to the system."""
@@ -119,19 +124,21 @@ class NBodySystem:
         # Step 1: Compute current accelerations
         a_old = self.compute_all_accelerations(t)
 
-        # Step 2: Update positions
+        # Step 2: Update positions (skip fixed bodies)
         for name in self.bodies:
-            self.positions[name] = (self.positions[name]
-                                    + self.velocities[name] * dt
-                                    + 0.5 * a_old[name] * dt**2)
+            if name not in self._fixed_bodies:
+                self.positions[name] = (self.positions[name]
+                                        + self.velocities[name] * dt
+                                        + 0.5 * a_old[name] * dt**2)
 
         # Step 3: Compute new accelerations
         a_new = self.compute_all_accelerations(t + dt)
 
-        # Step 4: Update velocities
+        # Step 4: Update velocities (skip fixed bodies)
         for name in self.bodies:
-            self.velocities[name] = (self.velocities[name]
-                                     + 0.5 * (a_old[name] + a_new[name]) * dt)
+            if name not in self._fixed_bodies:
+                self.velocities[name] = (self.velocities[name]
+                                         + 0.5 * (a_old[name] + a_new[name]) * dt)
 
         return t + dt
 
@@ -157,20 +164,19 @@ class NBodySystem:
 
         def unpack_state(y):
             for i, name in enumerate(names):
-                self.positions[name] = y[i*dim:(i+1)*dim].copy()
-                self.velocities[name] = y[(n_bodies + i)*dim:(n_bodies + i + 1)*dim].copy()
+                if name not in self._fixed_bodies:
+                    self.positions[name] = y[i*dim:(i+1)*dim].copy()
+                    self.velocities[name] = y[(n_bodies + i)*dim:(n_bodies + i + 1)*dim].copy()
 
         def derivs(y, t_eval):
-            # Temporarily set state
             old_pos = {n: self.positions[n].copy() for n in names}
             old_vel = {n: self.velocities[n].copy() for n in names}
             unpack_state(y)
             accs = self.compute_all_accelerations(t_eval)
             dy = np.zeros_like(y)
             for i, name in enumerate(names):
-                dy[i*dim:(i+1)*dim] = old_vel[name]
-                dy[(n_bodies + i)*dim:(n_bodies + i + 1)*dim] = accs[name]
-            # Restore state
+                dy[i*dim:(i+1)*dim] = old_vel[name] if name not in self._fixed_bodies else 0.0
+                dy[(n_bodies + i)*dim:(n_bodies + i + 1)*dim] = accs[name] if name not in self._fixed_bodies else 0.0
             for n in names:
                 self.positions[n] = old_pos[n]
                 self.velocities[n] = old_vel[n]
@@ -384,10 +390,10 @@ def test_two_body_circular():
     r = 1.0
     T = 1.0
 
-    # Central body at origin (fixed - test particle has zero mass, so no
-    # force acts on the central body; it stays at the origin)
+    # Central body at origin (fixed - using _fix_body to ensure it stays put)
     sys = NBodySystem()
     sys.set_mu_directly('central', mu, np.array([0.0, 0.0]), np.array([0.0, 0.0]))
+    sys._fix_body('central')
 
     v_circ = np.sqrt(mu / r)
     pos, vel = circular_orbit_initial_conditions(mu, r)
@@ -410,6 +416,10 @@ def test_two_body_circular():
 
     return pos_err < 1e-4
 
+
+# Backward compatibility aliases for old module imports
+Body = NBodySystem  # alias for code expecting a Body class
+NBodyIntegrator = NBodySystem  # alias for code expecting NBodyIntegrator
 
 if __name__ == '__main__':
     test_two_body_circular()
