@@ -3,14 +3,14 @@
     "t0_star_jd": 2461041.5,
     "t0_star_date": "2026-01-01",
     "r_m_star_km": 1883.6211349023743,
-    "r_p_star_km": 8267869.968651619,
-    "r_p_star_AU": 0.05526729712103863,
-    "delta_v_total_star": 49.326850139216624,
-    "delta_v_launch": 11.183281904795399,
+    "r_p_star_km": 67318286.32743192,
+    "r_p_star_AU": 0.4499949498775314,
+    "delta_v_total_star": 49.32892662960586,
+    "delta_v_launch": 12.10360547353973,
     "delta_v_moon": 0.0,
-    "delta_v_reentry": 11.203641121857912,
-    "total_time_days": 340.8004073379045,
-    "energy_saving_pct": 0.04077618967547669
+    "delta_v_reentry": 12.269850084787818,
+    "total_time_days": 729.4457613683974,
+    "energy_saving_pct": 0.3033754470387507
   },
   "n_dates": 5
 }
