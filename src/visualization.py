@@ -315,7 +315,8 @@ def plot_sensitivity(sensitivity_results, output_dir='data'):
     # 3. Step size convergence
     step_data = sensitivity_results['step_convergence']
     ax = axes[1, 0]
-    ax.semilogy(step_data['step_sizes'], step_data['rel_errors'],
+    rel_key = 'rel_errors' if 'rel_errors' in step_data else 'rel_errors_dv'
+    ax.semilogy(step_data['step_sizes'], step_data[rel_key],
                  'r-o', markersize=6)
     ax.set_xlabel('Step Size [s]')
     ax.set_ylabel('Relative Error |Δv - Δv_ref| / Δv_ref')

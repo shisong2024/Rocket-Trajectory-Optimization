@@ -2,13 +2,9 @@
 """
 Annual Trajectory Scan Module (Rule 19).
 
-Scans 365 launch dates in 2026, for each date performing inner-loop
-parameter refinement on (r_m, r_p), outputs:
-  - Optimal launch date t0*
-  - Corresponding r_m*, r_p*
-  - Minimum Δv_total*
-  - Δv_total(t0) curve
-  - (t0, r_p) contour plot
+Scans 365 launch dates in 2026 using Lambert-based transfer solver.
+For each date: coarse (r_m, r_p) grid search, then golden-section refinement.
+Outputs: optimal launch date, Δv curve, (t0, r_p) contour.
 """
 
 import numpy as np
@@ -16,35 +12,16 @@ import json
 import os
 from datetime import datetime, timedelta
 
-from src.utils import AU, R_SUN, R_MOON, R_SOI_MOON, V2
+from src.utils import AU, R_SUN, R_MOON, R_SOI_MOON, V2, T_EARTH_DAYS
 from src.trajectory_solver import solve_trajectory, save_trajectory_json
 from src.horizons import jd_from_date
 
 
 def golden_section_search(f, a, b, tol=1e-3, max_iter=50):
-    """
-    Golden section search for minimizer of f(x) on [a, b].
-
-    Parameters
-    ----------
-    f : callable
-        Function to minimize
-    a, b : float
-        Search interval bounds
-    tol : float
-        Tolerance
-    max_iter : int
-        Maximum iterations
-
-    Returns
-    -------
-    float
-        Minimizer x_min
-    """
+    """Golden section search for minimizer of f(x) on [a, b]."""
     phi = (1.0 + np.sqrt(5.0)) / 2.0
     c = b - (b - a) / phi
     d = a + (b - a) / phi
-
     for _ in range(max_iter):
         if abs(b - a) < tol:
             break
@@ -54,31 +31,23 @@ def golden_section_search(f, a, b, tol=1e-3, max_iter=50):
             a = c
         c = b - (b - a) / phi
         d = a + (b - a) / phi
-
     return (a + b) / 2.0
 
 
 def compute_delta_v_for_params(t0_jd, r_m, r_p, side, use_horizons=True):
-    """
-    Compute total Δv for given parameters.
-
-    Returns total Δv, or a large penalty if constraints fail.
-    Golden section needs finite values, so we use 1e6 as penalty.
-    """
+    """Compute total Δv, with penalty for constraint violations."""
     try:
         result = solve_trajectory(t0_jd, r_m, r_p, side, use_horizons)
-        if (result.c1_pass and result.c2_pass and
-                result.c3_pass and result.c4_pass):
+        if result.c1_pass and result.c2_pass and result.c3_pass and result.c4_pass:
             return result.delta_v_total
         else:
-            # Return large penalty instead of inf (keeps golden section working)
             penalty = 1e6
             if not result.c1_pass:
                 penalty += abs(r_m - (R_MOON + 100)) * 1e-3
             if not result.c2_pass:
                 penalty += abs(result.r_p - R_SUN) * 1e-3
             if not result.c3_pass:
-                penalty += (result.total_time_days - 2*365.25) * 10
+                penalty += (result.total_time_days - 2*T_EARTH_DAYS) * 10
             if not result.c4_pass:
                 penalty += (abs(result.v_inf_reentry) - 15.0) * 100
             return penalty
@@ -86,7 +55,7 @@ def compute_delta_v_for_params(t0_jd, r_m, r_p, side, use_horizons=True):
         return float(1e6)
 
 
-def grid_search_rp(t0_jd, r_m, side, n_grid=20, use_horizons=True):
+def grid_search_rp(t0_jd, r_m, side, n_grid=15, use_horizons=True):
     """Grid search over r_p for given r_m and date."""
     r_p_vals = np.logspace(
         np.log10(max(2.0*R_SUN, 0.05*AU)),
@@ -102,35 +71,25 @@ def grid_search_rp(t0_jd, r_m, side, n_grid=20, use_horizons=True):
 
 
 def refine_parameters(t0_jd, r_m_init, r_p_init, side, use_horizons=True):
-    """
-    Refine r_m and r_p using golden section + grid search.
-
-    Grid search first to find a valid region, then golden section to refine.
-    Falls back to grid-only if golden section fails.
-    """
-    # Grid search over r_p with fixed r_m
-    r_m_coarse = r_m_init
-
-    r_p_min = max(2.0 * R_SUN, 0.05 * AU)
-    r_p_max = 0.45 * AU
-
-    # First: grid search to find good region
-    r_p_grid = np.linspace(r_p_min, r_p_max, 15)
+    """Refine r_m and r_p using grid + golden section."""
+    # Grid r_p first
+    r_p_min = max(2.0*R_SUN, 0.05*AU)
+    r_p_max = 0.45*AU
+    r_p_grid = np.linspace(r_p_min, r_p_max, 12)
     best_rp = r_p_init
     best_dv = float('inf')
     for r_p in r_p_grid:
-        dv = compute_delta_v_for_params(t0_jd, r_m_coarse, r_p, side, use_horizons)
+        dv = compute_delta_v_for_params(t0_jd, r_m_init, r_p, side, use_horizons)
         if dv < best_dv and dv < 1e5:
             best_dv = dv
             best_rp = r_p
 
     if best_dv > 1e5:
-        # No valid solution found — return coarse values
-        return r_m_coarse, r_p_init, best_dv
+        return r_m_init, r_p_init, best_dv
 
-    # Second: refine r_m with golden section (r_p fixed at best grid value)
+    # Refine r_m
     r_m_min = R_MOON + 100.0
-    r_m_max = min(R_SOI_MOON * 0.8, 50000.0)
+    r_m_max = min(R_SOI_MOON*0.8, 50000.0)
 
     def f_rm(rm):
         return compute_delta_v_for_params(t0_jd, rm, best_rp, side, use_horizons)
@@ -138,9 +97,9 @@ def refine_parameters(t0_jd, r_m_init, r_p_init, side, use_horizons=True):
     try:
         r_m_opt = golden_section_search(f_rm, r_m_min, r_m_max, tol=100.0)
     except Exception:
-        r_m_opt = r_m_coarse
+        r_m_opt = r_m_init
 
-    # Third: refine r_p with golden section
+    # Refine r_p
     def f_rp(rp):
         return compute_delta_v_for_params(t0_jd, r_m_opt, rp, side, use_horizons)
 
@@ -149,37 +108,25 @@ def refine_parameters(t0_jd, r_m_init, r_p_init, side, use_horizons=True):
     except Exception:
         r_p_opt = best_rp
 
-    # Compute final Δv
-    delta_v_opt = compute_delta_v_for_params(
-        t0_jd, r_m_opt, r_p_opt, side, use_horizons)
-
-    return r_m_opt, r_p_opt, min(delta_v_opt, best_dv)
+    dv_opt = compute_delta_v_for_params(t0_jd, r_m_opt, r_p_opt, side, use_horizons)
+    return r_m_opt, r_p_opt, min(dv_opt, best_dv)
 
 
 def scan_annual(use_horizons=True, cache_dir='data', n_dates=None):
     """
-    Scan all 365 launch dates in 2026 for optimal trajectory.
+    Scan all launch dates in 2026 for optimal trajectory.
 
     Parameters
     ----------
     use_horizons : bool
-        Use JPL Horizons for ephemeris
     cache_dir : str
-        Directory for caching results
-    n_dates : int or None
-        Number of dates to scan (None = all 365)
-
-    Returns
-    -------
-    dict
-        Scan results with optimal solution
+    n_dates : int or None (None = all 365)
     """
     os.makedirs(cache_dir, exist_ok=True)
 
     if n_dates is None:
         n_dates = 365
 
-    # Scan grid
     results = {
         't0_jd': np.zeros(n_dates),
         't0_date': [],
@@ -191,28 +138,24 @@ def scan_annual(use_horizons=True, cache_dir='data', n_dates=None):
     }
 
     start_date = datetime(2026, 1, 1)
-
-    print(f"Scanning {n_dates} launch dates in 2026...")
-    print(f"  Date range: 2026-01-01 to 2026-12-31")
-    print(f"  Horizons: {use_horizons}")
-
-    # Quick coarse scan with fixed parameters
-    r_m_coarse = R_MOON + 5000.0  # ~6737 km
-    r_p_coarse = 0.25 * AU        # ~0.25 AU
+    r_m_coarse = R_MOON + 5000.0
+    r_p_coarse = 0.25 * AU
 
     best_delta_v = float('inf')
     best_idx = -1
+
+    print(f"Scanning {n_dates} launch dates in 2026...")
+    print(f"  Horizons: {use_horizons}")
+    print(f"  Coarse r_m={r_m_coarse:.0f} km, r_p={r_p_coarse/AU:.3f} AU")
 
     for i in range(n_dates):
         date = start_date + timedelta(days=i)
         t0 = jd_from_date(date.year, date.month, date.day)
 
-        # Coarse evaluation
         dv = compute_delta_v_for_params(t0, r_m_coarse, r_p_coarse, 'leading',
                                          use_horizons)
 
         if dv < float('inf'):
-            # Refine parameters
             r_m_opt, r_p_opt, dv_opt = refine_parameters(
                 t0, r_m_coarse, r_p_coarse, 'leading', use_horizons)
 
@@ -232,9 +175,8 @@ def scan_annual(use_horizons=True, cache_dir='data', n_dates=None):
                     best_delta_v = dv_opt
                     best_idx = i
 
-        if (i + 1) % 30 == 0 or i == 0:
-            print(f"  Day {i+1:3d}/{n_dates}: "
-                  f"{date.strftime('%Y-%m-%d')}, "
+        if (i + 1) % 15 == 0 or i == 0:
+            print(f"  Day {i+1:3d}/{n_dates}: {date.strftime('%Y-%m-%d')}, "
                   f"best Δv = {best_delta_v:.3f} km/s")
 
     # Best solution
@@ -243,7 +185,6 @@ def scan_annual(use_horizons=True, cache_dir='data', n_dates=None):
     best_r_m = results['r_m_opt'][best_idx]
     best_r_p = results['r_p_opt'][best_idx]
 
-    # High-resolution computation of best solution
     best_result = solve_trajectory(best_t0, best_r_m, best_r_p, 'leading',
                                     use_horizons)
 
@@ -261,19 +202,14 @@ def scan_annual(use_horizons=True, cache_dir='data', n_dates=None):
         'energy_saving_pct': best_result.energy_saving_pct,
     }
 
-    # Save results
     results['optimal'] = optimal
 
     # Cache
     cache_file = os.path.join(cache_dir, 'scan_results.json')
-    scan_data = {
-        'optimal': optimal,
-        'n_dates': n_dates,
-    }
+    scan_data = {'optimal': optimal, 'n_dates': n_dates}
     with open(cache_file, 'w') as f:
         json.dump(scan_data, f, indent=2, default=str)
 
-    # Save full results as NPZ
     npz_file = os.path.join(cache_dir, 'scan_results.npz')
     np.savez(npz_file,
              t0_jd=results['t0_jd'],
@@ -283,7 +219,6 @@ def scan_annual(use_horizons=True, cache_dir='data', n_dates=None):
              delta_v_launch=results['delta_v_launch'],
              delta_v_reentry=results['delta_v_reentry'])
 
-    # Save best trajectory as JSON
     json_file = os.path.join(cache_dir, 'best_trajectory.json')
     save_trajectory_json(best_result, json_file)
 
@@ -304,5 +239,4 @@ def scan_annual(use_horizons=True, cache_dir='data', n_dates=None):
 
 
 if __name__ == '__main__':
-    # Quick test with 5 dates
     scan_annual(use_horizons=False, n_dates=5)

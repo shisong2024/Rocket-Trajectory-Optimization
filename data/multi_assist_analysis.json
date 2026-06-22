@@ -9,27 +9,27 @@
     35.01552450476584
   ],
   "delta_v": {
-    "launch": 16.9264479334312,
-    "moon": 0.0,
-    "venus": 7.996074201308215,
-    "reentry": 16.84759995760646,
-    "total": 41.77012209234587
+    "launch": 17.926812737491105,
+    "moon": 0.0006201133293485539,
+    "venus": 4.230397280206972,
+    "reentry": 14.713301896215318,
+    "total": 36.871132027242744
   },
-  "moon_only_delta_v": 66.33949026977643,
-  "saving_pct": 37.03581091370566,
-  "total_time_days": 204.24069701769798,
+  "moon_only_delta_v": 30.89634953035339,
+  "saving_pct": -19.338150259530078,
+  "total_time_days": 214.2991872384424,
   "flight_phases_days": {
-    "moon_transit": 0.8808925291523337,
+    "moon_transit": 1.3852591998875141,
     "earth_to_venus": 146.07311810987628,
-    "venus_to_earth": 57.28668637866938
+    "venus_to_earth": 66.84080992867861
   },
   "velocity_residuals": {
-    "moon_assist_delta_v": 0.013611193221165269,
-    "moon_residual": 0.0,
+    "moon_assist_delta_v": 0.13441372411538408,
+    "moon_residual": 0.0006201133293485539,
     "venus_rel_speed": 2.706604369273677,
     "venus_assist_delta_v": 3.9745291537651184,
-    "venus_residual": 7.996074201308215,
-    "reentry_v_inf": 12.603540150748962
+    "venus_residual": 4.230397280206972,
+    "reentry_v_inf": 9.564980537835574
   },
   "venus_deflection_deg": 94.48403813842711,
   "venus_eccentricity": 1.3619748476166937,
