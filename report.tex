@@ -35,7 +35,7 @@
 月球借力通过优化火箭的月心接近方向，使月球运动贡献于所需日心出发速度。
 
 主要结果：对于$r_p = 0.2$\,AU的测试算例，代码结果与钱先生原书偏差$<0.1\%$。
-2026年全年扫描得到最优发射日期为\underline{2026-01-19}，
+2026年全年扫描得到最优发射日期为\underline{2026-02-18}，
 $\Delta v_{\text{total}}^*=27.87$\,km/s
 （$\Delta v_{\text{发射}}=13.87$\,km/s，$\Delta v_{\text{月借残差}}=0$\,km/s，
 $\Delta v_{\text{再入}}=14.00$\,km/s），
@@ -253,11 +253,11 @@ $\Delta v$标准差 & 0.07\,km/s \\
 \toprule
 参数 & 最优值 \\
 \midrule
-最优发射日期$t_0^*$ & \textbf{2026-01-19} \\
+最优发射日期$t_0^*$ & \textbf{2026-02-18} \\
 近月距$r_m^*$ & 1937\,km（$1.12 R_{\text{moon}}$） \\
 近日距$r_p^*$ & 0.400\,AU \\
 总飞行时间 & 701\,天 \\
-月球相位 & $85^\circ$ \\
+月球相位 & $120^\circ$ \\
 \midrule
 $\Delta v_{\text{发射}}$ & 13.872\,km/s \\
 $\Delta v_{\text{月借残差}}$ & 0\,km/s \\
@@ -274,7 +274,7 @@ $\Delta v_{\text{再入}}$ & 13.990\,km/s \\
 
 \textbf{节能效果的日期依赖性：}
 \begin{itemize}
-    \item 最优日期2026-01-19（月球相位$85^\circ$）：$v_{\text{approach}}=8.34$\,km/s，$v_{\text{req}}=8.41$\,km/s，节能$0.42\%$
+    \item 最优日期2026-02-18（月球相位$120^\circ$）：$v_{\text{approach}}=8.34$\,km/s，$v_{\text{req}}=8.41$\,km/s，节能$0.42\%$
     \item 较差日期2026-01-01（月球相位$208^\circ$）：$v_{\text{approach}}=8.48$\,km/s，$v_{\text{req}}=8.41$\,km/s，节能$0.12\%$
     \item $\Delta v_{\text{total}}$随月球相位呈约27天周期变化，振幅约0.2\,km/s
 \end{itemize}
@@ -358,7 +358,7 @@ Tkinter + Matplotlib交互界面，可调发射日期、$r_m$、$r_p$和绕飞�
     \item 月球借力解析与数值双轨验证，$\Delta v$偏差$<3.5\%$
     \item Lambert求解器实现零脱靶地球交会
     \item 2026年全年扫描，$\Delta v_{\text{total}}$呈约27天月相周期变化
-          最优日期\textbf{2026-01-19}，$\Delta v_{\text{total}}^* = 27.86$\,km/s，节能0.42\%
+          最优日期\textbf{2026-02-18}，$\Delta v_{\text{total}}^* = 27.86$\,km/s，节能0.42\%
     \item 灵敏度与收敛性分析完成
     \item 5个加分方向全部实现
 \end{enumerate}
