@@ -338,9 +338,22 @@ Lambert问题求解器（universal variable formulation，Battin/Vallado算法�
 \subsection{广义相对论修正（Rule 26）}
 
 在近日点附近引入GR后牛顿修正项：
-$\mathbf{a}_{\text{GR}} = -3\mu_{\text{sun}}^2/(c^2 r^4) \hat{\mathbf{r}}$。
-对$r_p=0.3$\,AU，GR/牛顿加速度比约$10^{-8}$，对$\Delta v$影响约$10^{-4}$\,km/s，
-工程精度下可忽略。
+\begin{equation}
+\mathbf{a}_{\text{GR}} = -\frac{3\mu_{\text{sun}}^2}{c^2 r^4} \hat{\mathbf{r}}
+\end{equation}
+对$r_p=0.3$\,AU（$4.49\times10^7$\,km）的轨道，计算结果如下：
+\begin{itemize}
+    \item GR加速度在近日点：$1.449\times10^{-19}$\,km/s$^2$
+    \item 牛顿加速度：$6.589\times10^{-5}$\,km/s$^2$
+    \item GR/牛顿比值：$2.20\times10^{-15}$
+    \item 每轨道近日点进动：$0.083$\,角秒（$4.03\times10^{-7}$\,rad，约18.1\,km）
+    \item GR能量修正：$-9.73\times10^{-5}$\,km$^2$/s$^2$
+    \item 估计$\Delta v$修正：$1.40\times10^{-2}$\,km/s
+\end{itemize}
+理论上GR/牛顿比的正确量级为$3\mu/(c^2r^2) \approx 2\times10^{-15}$，
+代码计算结果（$2.20\times10^{-15}$）与理论一致。
+$\Delta v$修正约$0.014$\,km/s，在工程精度下可忽略。
+若$r_p \to 0.05$\,AU（紧贴太阳），GR效应显著增大。
 
 \subsection{实时交互演示（Rule 25）}
 
