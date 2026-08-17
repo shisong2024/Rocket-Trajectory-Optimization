@@ -5,11 +5,14 @@
 #     import jpl_forward
 # 即可自动完成 URL 重定向与 token 注入。
 
+import os
+
 from astroquery.jplhorizons import HorizonsClass
 
-# 镜像站点地址
-FORWARD_URL = "http://8.216.49.176:18766/api/horizons.api"
-FORWARD_TOKEN = "YOUR_JPL_TOKEN_HERE"
+# 镜像站点地址与 token 通过环境变量提供（见 data/JPL_API.env，已加入 .gitignore）。
+# 运行前请先执行:  source data/JPL_API.env
+FORWARD_URL = os.environ.get("JPL_API", "http://8.216.49.176:18766/api/horizons.api")
+FORWARD_TOKEN = os.environ.get("JPL_TOKEN", "")
 
 _original_request = HorizonsClass._request
 
